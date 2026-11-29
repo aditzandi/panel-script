@@ -56,6 +56,7 @@ CONFIG = {
                 {"label": "Nocid", "file": "Nocid.py"},
                 {"label": "tes", "file": "bot.py"},
                 {"label": "redtube", "file": "redtube.py"},   
+                {"label": "treasure_bot", "file": "treasure_bot.py"},   
             ],
         },
     ],
