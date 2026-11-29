@@ -74,7 +74,11 @@
         }
         {
           "label": "redtube",
-          "file": "redtube.py"
+          "file": "redtube.py"treasure_bot.py
+        }
+        {
+          "label": "treasure_bot",
+          "file": "treasure_bot.py"
         }
       ]
     }
