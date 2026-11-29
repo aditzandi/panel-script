@@ -409,6 +409,8 @@ class FoodEmpireBot:
         self.last_fleet      = 0
         self.last_quest      = 0
         self.last_factory    = 0
+        self.last_farm       = 0
+        self.tier_req_target = 0
         self.last_order      = 0
         self.last_pb         = 0
         self.last_decor      = 0
@@ -545,6 +547,7 @@ class FoodEmpireBot:
             self.last_sp = now
 
     # ── Auto Upgrade (Stasiun + Staf + Dapur + Tier) ──────────
+    # ── Upgrade & Restoran Tier UP (Fokus Level Kurang) ────────
     def do_upgrade(self, state: dict):
         now = time.time()
         if now - self.last_upgrade < 10:
@@ -552,13 +555,41 @@ class FoodEmpireBot:
         self.last_upgrade = now
 
         stations = state.get("stations", {})
+        if not isinstance(stations, dict) or not stations:
+            return
 
-        # 1. Upgrade semua stasiun
-        for st_name in list(stations.keys()):
-            r = self.api("station", {"key": st_name, "n": 1})
-            if r.get("ok"):
-                lvl = r.get("state", {}).get("stations", {}).get(st_name, "?")
-                add_log("UPGRADE", f"Stasiun '{st_name}' Lv.{lvl}", "yellow")
+        # 1. Deteksi Target Level Minimal untuk Tier UP
+        # Contoh: Jika tier server minta 'All stations must be level 125', bot catat target = 125
+        target_lvl = self.tier_req_target or 125
+
+        # Cari stasiun yang levelnya masih di bawah target dan urutkan dari level paling rendah (paling kurang)
+        under_target = {k: v for k, v in stations.items() if isinstance(v, (int, float)) and v < target_lvl}
+        
+        if under_target:
+            # Urutkan dari level terkecil agar merata mencapai target tier
+            sorted_stations = sorted(under_target.keys(), key=lambda k: stations[k])
+            focus_st = sorted_stations[0]
+            add_log("TIER-REQ", f"Fokus stasiun kurang: '{focus_st}' Lv.{stations[focus_st]} -> Target Lv.{target_lvl}", "bold magenta")
+            
+            # Prioritaskan upgrade stasiun yang levelnya paling kurang
+            for st_name in sorted_stations:
+                r = self.api("station", {"key": st_name, "n": 1})
+                if r.get("ok"):
+                    lvl = r.get("state", {}).get("stations", {}).get(st_name, stations[st_name] + 1)
+                    stations[st_name] = lvl
+                    add_log("UPGRADE-PRIO", f"Stasiun Prioritas '{st_name}' Lv.{lvl} / {target_lvl}", "bold yellow")
+                    # Update state global
+                    if "state" in r:
+                        with stats_lock:
+                            game_state.update(r["state"])
+        else:
+            # Jika semua stasiun sudah memenuhi target, upgrade normal bergilir
+            sorted_all = sorted(stations.keys(), key=lambda k: stations[k])
+            for st_name in sorted_all:
+                r = self.api("station", {"key": st_name, "n": 1})
+                if r.get("ok"):
+                    lvl = r.get("state", {}).get("stations", {}).get(st_name, "?")
+                    add_log("UPGRADE", f"Stasiun '{st_name}' Lv.{lvl}", "yellow")
 
         # 2. Upgrade semua staf (chef, waiter, manager)
         staff = state.get("staff", {})
@@ -575,13 +606,162 @@ class FoodEmpireBot:
                 lvl = r.get("state", {}).get("eq", {}).get(eq_name, "?")
                 add_log("DAPUR", f"Dapur '{eq_name}' Lv.{lvl}", "yellow")
 
-        # 4. Coba naik tier
+        # 4. Coba naikkan tier restoran
         r = self.api("tier")
         if r.get("ok"):
             new_tier = r.get("new_tier", "?")
-            add_log("TIER-UP", f"RESTORAN NAIK ke TIER {new_tier}!!!", "bold green")
+            add_log("TIER-UP", f"🎉 RESTORAN NAIK KE TIER {new_tier}!!!", "bold green")
             with stats_lock:
                 player_info["tier"] = new_tier
+            self.tier_req_target = 0 # reset untuk tier selanjutnya
+        else:
+            err = r.get("error", "")
+            if err:
+                import re
+                m = re.search(r'level\s+(\d+)', err, re.IGNORECASE)
+                if m:
+                    self.tier_req_target = int(m.group(1))
+                add_log("TIER-CHECK", f"Syarat Naik Tier: {err}", "dim cyan")
+
+    # ── Farm (Perkebunan: Panen, Deteksi Sayur Kurang, & Tanam)
+    def do_farm(self, state: dict):
+        now = time.time()
+        if now - self.last_farm < 15:
+            return
+        self.last_farm = now
+
+        # 1. Panggil farm_info untuk sync kondisi lahan, gudang & pesanan paket
+        r_info = self.api("farm_info", {})
+        if not r_info.get("ok"):
+            return
+
+        farm_data = r_info.get("farm", {}).get("fm", {})
+        if not farm_data:
+            farm_data = state.get("fm", {})
+        if not farm_data:
+            return
+
+        plots = farm_data.get("p", [])
+        inv   = farm_data.get("inv", {})
+        orders = farm_data.get("o", [])
+        now_sec = r_info.get("state", {}).get("now", int(now))
+
+        # 2. Cek apakah ada tanaman yang sudah matang / siap dipanen
+        has_ready = False
+        empty_count = 0
+        for p in plots:
+            if not p:
+                empty_count += 1
+            elif isinstance(p, dict):
+                end_time = p.get("e", 0)
+                if end_time <= now_sec:
+                    has_ready = True
+
+        if has_ready:
+            r_h = self.api("farm_harvest", {"all": 1})
+            if r_h.get("ok"):
+                got = r_h.get("farm", {}).get("got", {})
+                if isinstance(got, dict) and got:
+                    got_str = ", ".join(f"+{v} {k}" for k, v in got.items())
+                    add_log("FARM-HARVEST", f"Panen berhasil: {got_str}", "bold green")
+                elif isinstance(got, list) and got:
+                    got_str = ", ".join(f"+{item.get('q', 1)} {item.get('k', '?')}" if isinstance(item, dict) else str(item) for item in got)
+                    add_log("FARM-HARVEST", f"Panen berhasil: {got_str}", "bold green")
+                # Update inventory lokal
+                if "farm" in r_h and "fm" in r_h["farm"]:
+                    farm_data = r_h["farm"]["fm"]
+                    plots = farm_data.get("p", [])
+                    inv = farm_data.get("inv", {})
+
+        # 3. Kirim pesanan sayuran / paket farm (jika persediaan sayur cukup)
+        if not isinstance(orders, list):
+            orders = []
+        for order in orders:
+            if not isinstance(order, dict):
+                continue
+            oid = order.get("id")
+            needs = order.get("n", {})
+            if not isinstance(needs, dict):
+                continue
+            can_deliver = True
+            for crop, amount in needs.items():
+                if inv.get(crop, 0) < amount:
+                    can_deliver = False
+                    break
+
+            if can_deliver:
+                r_o = self.api("farm_order", {"o": oid})
+                if r_o.get("ok"):
+                    ord_res = r_o.get("farm", {}).get("order", {})
+                    g_rew = ord_res.get("g", order.get("g", 0))
+                    c_rew = ord_res.get("cash", 0)
+                    add_log("FARM-ORDER", f"Kirim Pesanan Sayur #{oid}: +{g_rew} Gems +{c_rew:,.0f} Cash", "bold cyan")
+                    if "farm" in r_o and "fm" in r_o["farm"]:
+                        farm_data = r_o["farm"]["fm"]
+                        inv = farm_data.get("inv", {})
+
+        # 4. Deteksi sayuran yang kurang dari daftar pesanan paket
+        needed_crops = {}
+        for order in orders:
+            if isinstance(order, dict):
+                n_dict = order.get("n", {})
+                if isinstance(n_dict, dict):
+                    for crop, amount in n_dict.items():
+                        needed_crops[crop] = needed_crops.get(crop, 0) + amount
+
+        # Hitung kekurangan (kekurangan = yang dibutuhkan dikurangi stok di gudang)
+        deficit = {}
+        for crop, total_need in needed_crops.items():
+            stock = inv.get(crop, 0) if isinstance(inv, dict) else 0
+            if stock < total_need:
+                deficit[crop] = total_need - stock
+
+        # Urutkan tanaman yang paling prioritas / paling banyak kurang
+        target_crop = None
+        if deficit:
+            target_crop = max(deficit, key=deficit.get)
+        else:
+            # Jika semua cukup, tanam yang stoknya paling sedikit di gudang
+            crop_types = ["wheat", "tomato", "lettuce", "potato"]
+            target_crop = min(crop_types, key=lambda c: inv.get(c, 0))
+
+        # 5. Tanam sayuran jika ada petak lahan yang kosong
+        empty_plots = [i for i, p in enumerate(plots) if not p]
+        if empty_plots:
+            # Urutkan semua sayuran berdasarkan prioritas kebutuhan pesanan paket
+            priority_crops = []
+            if deficit:
+                # Urutkan dari kekurangan terbanyak
+                priority_crops = sorted(deficit.keys(), key=lambda c: deficit[c], reverse=True)
+            for c in ["wheat", "tomato", "lettuce", "potato"]:
+                if c not in priority_crops:
+                    priority_crops.append(c)
+
+            # Isi setiap petak lahan kosong satu per satu
+            for plot_idx in empty_plots:
+                chosen_crop = None
+                # Pilih bibit sesuai urutan prioritas yang ada stoknya di gudang
+                for c in priority_crops:
+                    if inv.get(c, 0) > 0:
+                        chosen_crop = c
+                        break
+
+                if chosen_crop:
+                    r_p = self.api("farm_plant", {"c": chosen_crop, "p": plot_idx})
+                    if r_p.get("ok"):
+                        inv[chosen_crop] = max(0, inv.get(chosen_crop, 0) - 1)
+                        if chosen_crop in deficit:
+                            deficit[chosen_crop] = max(0, deficit[chosen_crop] - 1)
+                        add_log("FARM-PLANT", f"Tanam {chosen_crop} di Lahan #{plot_idx+1} (Prioritas Paket)", "green")
+                else:
+                    # Coba tanam all jika ada bibit yang tersisa
+                    for c in priority_crops:
+                        if inv.get(c, 0) > 0:
+                            r_p = self.api("farm_plant", {"c": c, "all": 1})
+                            if r_p.get("ok"):
+                                add_log("FARM-PLANT", f"Tanam {c} di semua lahan kosong!", "green")
+                            break
+                    break
 
     # ── Order Board ───────────────────────────────────────────
     def do_order_board(self, state: dict):
@@ -654,8 +834,10 @@ class FoodEmpireBot:
         fl = state.get("lv", {}).get("fl", {})
         if not fl:
             fl = state.get("fl", {})
+        if not isinstance(fl, dict):
+            fl = {}
 
-        for vehicle, data in fl.items() if isinstance(fl, dict) else []:
+        for vehicle, data in fl.items():
             if not isinstance(data, dict):
                 continue
             end_time = data.get("e", 0)
@@ -1142,8 +1324,9 @@ class FoodEmpireBot:
                     self.do_path_quests(state)
                     self.do_sponsor_tasks(state)
 
-                    # Order Board & Party Box setiap 3 cycle
+                    # Perkebunan (Panen, cek sayur kurang, tanam) & Kirim Paket setiap 3 cycle
                     if cycle % 3 == 0:
+                        self.do_farm(state)
                         self.do_order_board(state)
                         self.do_party_box(state)
 
