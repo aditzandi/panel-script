@@ -345,31 +345,34 @@ class GramEdgeBot:
                 return False
 
             challenge = d.get("challenge", {})
-            token = challenge.get("token")
-            fruits = challenge.get("fruits", [])
-            target = challenge.get("target")
+            token = challenge.get("token", "")
+            question = challenge.get("question", "")
 
-            # Decode JWT payload
-            parts = token.split(".")
-            if len(parts) >= 2:
-                payload_b64 = parts[1]
-                payload_b64 += "=" * ((4 - len(payload_b64) % 4) % 4)
-                payload = json.loads(base64.b64decode(payload_b64).decode("utf-8"))
-                target = payload.get("target", target)
+            # Decode target emoji dari token (bagian payload pertama sebelum titik)
+            target_emoji = None
+            if token and "." in token:
+                part = token.split(".")[0]
+                part += "=" * ((4 - len(part) % 4) % 4)
+                try:
+                    payload = json.loads(base64.urlsafe_b64decode(part).decode("utf-8"))
+                    target_emoji = payload.get("e")
+                except Exception:
+                    pass
 
-            try:
-                target_idx = fruits.index(target)
-            except ValueError:
-                target_idx = 0
+            if not target_emoji:
+                log("CAPTCHA", "Gagal mengekstrak emoji target dari token.", Fore.RED)
+                return False
 
-            log("CAPTCHA", f"Menyelesaikan captcha: pilih '{target}' (indeks {target_idx})...", Fore.YELLOW)
-            time.sleep(2)
+            log("CAPTCHA", f"Challenge: '{question}' -> Jawaban target: {target_emoji}", Fore.YELLOW)
+            # Waktu jeda agar tidak ditolak 'too_fast' oleh server (minimal 2.5 detik)
+            time.sleep(2.5)
 
             r_ver = requests.post(f"{API_BASE}/human", json={
                 "telegramId": self.telegram_id,
                 "initData": self.init_data,
+                "action": "verify",
                 "token": token,
-                "answerIndex": target_idx
+                "answer": target_emoji
             }, headers=self.headers, verify=False, timeout=20)
             
             d_ver = r_ver.json()
