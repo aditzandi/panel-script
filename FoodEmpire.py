@@ -417,6 +417,7 @@ class FoodEmpireBot:
         self.last_boost_ad   = 0
         self.last_path       = 0
         self.last_task       = 0
+        self.last_ach        = 0
 
         # Session stats
         self.vip_served_total  = 0
@@ -496,7 +497,7 @@ class FoodEmpireBot:
         return None
 
     # ── Daily / Offline / Pass ────────────────────────────────
-    def do_daily_claims(self):
+    def do_daily_claims(self, state: dict = None):
         now = time.time()
 
         # Daily reward
@@ -537,13 +538,19 @@ class FoodEmpireBot:
                 add_log("PET", "Kucing dikasih makan!", "green")
             self.last_pet = now
 
-        # Speed pass / sp_claim
-        if now - self.last_sp > 600:
+        # Speed pass / Tamu Spesial (sp_claim)
+        sp_data = state.get("sp", {}) if isinstance(state, dict) else {}
+        sp_left = sp_data.get("left", 0) if isinstance(sp_data, dict) else 0
+        if sp_left > 0 or now - self.last_sp > 120:
             r = self.api("sp_claim")
             if r.get("ok") and r.get("reward"):
                 rew = r.get("reward", {})
-                if rew.get("cash", 0) > 0:
-                    add_log("SP", f"+{rew.get('cash',0):,.0f} Cash bonus", "cyan")
+                cash_rew = rew.get("cash", 0)
+                gems_rew = rew.get("gems", 0)
+                if cash_rew > 0 or gems_rew > 0:
+                    self.gems_earned_total += gems_rew
+                    self.cash_earned_total += cash_rew
+                    add_log("SP", f"Tamu Spesial diklaim: +{cash_rew:,.0f} Cash | +{gems_rew} Gems", "cyan")
             self.last_sp = now
 
     # ── Auto Upgrade (Stasiun + Staf + Dapur + Tier) ──────────
@@ -887,14 +894,14 @@ class FoodEmpireBot:
                 if filled > 0:
                     add_log("PABRIK", f"Isi pabrik: {filled} Gems -> Dicetak jadi TON!", "yellow")
 
-    # ── Daily Quests ──────────────────────────────────────────
+    # ── Daily Quests & Achievements ───────────────────────────
     def do_quests(self, state: dict):
         now = time.time()
-        if now - self.last_quest < 60:
+        if now - self.last_quest < 45:
             return
         self.last_quest = now
 
-        # 1. Quests reguler
+        # 1. Quests reguler harian
         for q_key in ["serv", "tap", "up", "vip", "fl", "ob", "tj", "task", "ad"]:
             r = self.api("quest", {"key": q_key})
             if r.get("ok"):
@@ -902,6 +909,22 @@ class FoodEmpireBot:
                 gems = rew.get("gems", 0) if isinstance(rew, dict) else 0
                 self.gems_earned_total += gems
                 add_log("QUEST", f"Misi '{q_key}' selesai! +{gems} Gems", "green")
+
+        # 2. Auto Claim Achievements (Hadiah Pencapaian)
+        if now - self.last_ach > 120:
+            self.last_ach = now
+            r_ach = self.api("achievements", {})
+            if r_ach.get("ok"):
+                for ach in r_ach.get("list", []):
+                    if isinstance(ach, dict) and ach.get("can", 0) > 0:
+                        a_key = ach.get("key")
+                        a_name = ach.get("name", a_key)
+                        r_cl = self.api("ach_claim", {"key": a_key})
+                        if r_cl.get("ok"):
+                            rew = r_cl.get("reward", {})
+                            g = rew.get("gems", ach.get("gems", 0)) if isinstance(rew, dict) else ach.get("gems", 0)
+                            self.gems_earned_total += g
+                            add_log("ACH-CLAIM", f"Pencapaian '{a_name}' Diklaim! +{g} Gems", "bold green")
 
     # ── Path Quest Tracker (Banjir Gems untuk TON) ─────────────
     def do_path_quests(self, state: dict):
@@ -1318,7 +1341,7 @@ class FoodEmpireBot:
                     self.do_factory(state)
 
                     # Daily claims
-                    self.do_daily_claims()
+                    self.do_daily_claims(state)
 
                     # Path Quests & Sponsor Tasks
                     self.do_path_quests(state)
