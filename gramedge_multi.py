@@ -1,3 +1,4 @@
+import re
 import os
 import sys
 import json
@@ -5,6 +6,7 @@ import time
 import base64
 import urllib.parse
 from datetime import datetime
+import asyncio
 import requests
 import urllib3
 
@@ -19,7 +21,21 @@ except ImportError:
     class Style:
         BRIGHT = RESET_ALL = ""
 
+try:
+    from telethon import TelegramClient
+    from telethon.tl.functions.messages import RequestAppWebViewRequest
+    from telethon.tl.types import InputBotAppShortName
+    HAS_TELETHON = True
+except ImportError:
+    HAS_TELETHON = False
+
 API_BASE = "https://178-83-121-23.sslip.io/api"
+BOT_USERNAME = "TonEdge_play_bot"
+BOT_SHORT_NAME = "playearn"
+
+# Default API credentials (Android/official)
+DEFAULT_API_ID = 2040
+DEFAULT_API_HASH = "b18441a1ff607e10a989891a5462e627"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(BASE_DIR, "active_account.json")
@@ -50,6 +66,128 @@ def parse_user_from_init_data(init_data: str):
         except Exception:
             pass
     return {}
+
+def get_session_files():
+    """Mencari semua file .session Telethon di folder script."""
+    files = []
+    for f in os.listdir(BASE_DIR):
+        if f.endswith(".session") and not f.endswith(".session-journal"):
+            files.append(os.path.join(BASE_DIR, f))
+    return files
+
+async def _fetch_init_data_telethon_async(session_path: str, api_id: int, api_hash: str):
+    client = TelegramClient(session_path, api_id, api_hash)
+    await client.connect()
+    if not await client.is_user_authorized():
+        await client.disconnect()
+        raise Exception("Sesi Telegram belum terotorisasi / expired.")
+    
+    bot_peer = await client.get_input_entity(BOT_USERNAME)
+    app = InputBotAppShortName(bot_id=bot_peer, short_name=BOT_SHORT_NAME)
+    res = await client(RequestAppWebViewRequest(peer=bot_peer, app=app, platform="android", write_allowed=True))
+    
+    fragment = urllib.parse.urlparse(res.url).fragment
+    qs = urllib.parse.parse_qs(fragment)
+    init_data = qs.get("tgWebAppData", [""])[0]
+    await client.disconnect()
+    
+    if not init_data:
+        raise Exception("Gagal mengekstrak tgWebAppData dari respon Telegram.")
+    return init_data
+
+def fetch_init_data_from_telethon(session_path: str, api_id: int = None, api_hash: str = None) -> str:
+    """Mengambil initData baru secara otomatis menggunakan Telethon."""
+    if not HAS_TELETHON:
+        raise Exception("Library telethon belum terinstall. Install dengan: pip install telethon")
+    
+    cfg = load_config()
+    api_id = api_id or cfg.get("api_id") or DEFAULT_API_ID
+    api_hash = api_hash or cfg.get("api_hash") or DEFAULT_API_HASH
+    
+    try:
+        api_id = int(api_id)
+    except Exception:
+        api_id = DEFAULT_API_ID
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        init_data = loop.run_until_complete(_fetch_init_data_telethon_async(session_path, api_id, api_hash))
+        return init_data
+    finally:
+        loop.close()
+
+async def _login_telethon_interactive_async(phone: str, api_id: int, api_hash: str):
+    # Buat nama sesi otomatis dari nomor telepon yang bersih dari karakter non-digit
+    clean_phone = re.sub(r'\D', '', phone)
+    session_name = f"tele_{clean_phone}" if clean_phone else "tonedge_telethon"
+    session_path = os.path.join(BASE_DIR, session_name)
+    
+    client = TelegramClient(session_path, api_id, api_hash)
+    await client.connect()
+    
+    if not await client.is_user_authorized():
+        sent = await client.send_code_request(phone)
+        code = input("Masukkan Kode OTP dari Telegram: ").strip()
+        try:
+            await client.sign_in(phone, code)
+        except Exception as e:
+            if "Two-steps verification" in str(e) or "2FA" in str(e) or "password" in str(e).lower():
+                pwd = input("Masukkan Password 2FA Akun Telegram: ").strip()
+                await client.sign_in(password=pwd)
+            else:
+                raise e
+
+    me = await client.get_me()
+    log("TELETHON", f"Login Berhasil! Akun: {me.first_name} (@{me.username or me.id})", Fore.GREEN)
+    
+    bot_peer = await client.get_input_entity(BOT_USERNAME)
+    app = InputBotAppShortName(bot_id=bot_peer, short_name=BOT_SHORT_NAME)
+    res = await client(RequestAppWebViewRequest(peer=bot_peer, app=app, platform="android", write_allowed=True))
+    
+    fragment = urllib.parse.urlparse(res.url).fragment
+    qs = urllib.parse.parse_qs(fragment)
+    init_data = qs.get("tgWebAppData", [""])[0]
+    await client.disconnect()
+    
+    session_file = session_name + ".session" if not session_name.endswith(".session") else session_name
+    return session_file, init_data
+
+def telethon_login_interactive():
+    if not HAS_TELETHON:
+        print(f"{Fore.RED}[!] Library telethon belum terinstall. Install dengan: pip install telethon{Style.RESET_ALL}")
+        return None
+
+    cfg = load_config()
+    print(f"\n{Fore.CYAN}═══ LOGIN AKUN TELEGRAM VIA TELETHON ═══{Style.RESET_ALL}")
+    
+    phone = input("Masukkan Nomor HP Telegram (contoh: +628123456789): ").strip()
+    if not phone:
+        print(f"{Fore.RED}[!] Nomor HP tidak boleh kosong.{Style.RESET_ALL}")
+        return None
+
+    api_id = cfg.get("api_id", DEFAULT_API_ID)
+    api_hash = cfg.get("api_hash", DEFAULT_API_HASH)
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        session_file, init_data = loop.run_until_complete(_login_telethon_interactive_async(phone, api_id, api_hash))
+        account = {
+            "login_type": "telethon",
+            "session_file": session_file,
+            "api_id": api_id,
+            "api_hash": api_hash,
+            "init_data": init_data
+        }
+        save_config(account)
+        log("TELETHON", f"✓ Sesi ({session_file}) dan initData berhasil disimpan!", Fore.GREEN)
+        return account
+    except Exception as e:
+        log("TELETHON", f"Gagal login Telethon: {e}", Fore.RED)
+        return None
+    finally:
+        loop.close()
 
 class AdsgramEngine:
     """Mesin emulator Adsgram resmi untuk memicu event tracking S2S."""
@@ -138,8 +276,9 @@ class AdsgramEngine:
             return False
 
 class GramEdgeBot:
-    def __init__(self, init_data: str):
+    def __init__(self, init_data: str, session_file: str = None):
         self.init_data = init_data.strip()
+        self.session_file = session_file
         user_info = parse_user_from_init_data(self.init_data)
         self.telegram_id = user_info.get("id", 8596999800)
         self.username = user_info.get("username", "") or user_info.get("first_name", "User")
@@ -163,6 +302,35 @@ class GramEdgeBot:
         self.ads_engine = AdsgramEngine(self.init_data, self.telegram_id)
         self.running = True
 
+    def refresh_init_data_if_needed(self) -> bool:
+        """Memperbarui initData secara otomatis menggunakan Telethon jika sesi tersedia."""
+        if not self.session_file or not HAS_TELETHON:
+            return False
+        
+        session_path = os.path.join(BASE_DIR, self.session_file)
+        if not os.path.exists(session_path):
+            return False
+
+        try:
+            log("AUTH", "Memperbarui initData segar via Telethon...", Fore.CYAN)
+            new_init_data = fetch_init_data_from_telethon(session_path)
+            if new_init_data:
+                self.init_data = new_init_data.strip()
+                user_info = parse_user_from_init_data(self.init_data)
+                self.telegram_id = user_info.get("id", self.telegram_id)
+                self.username = user_info.get("username", self.username)
+                self.first_name = user_info.get("first_name", self.first_name)
+                self.ads_engine = AdsgramEngine(self.init_data, self.telegram_id)
+                
+                cfg = load_config()
+                cfg["init_data"] = self.init_data
+                save_config(cfg)
+                log("AUTH", f"✓ Berhasil memperbarui initData! User: @{self.username}", Fore.GREEN)
+                return True
+        except Exception as e:
+            log("AUTH", f"Gagal auto-refresh initData: {e}", Fore.RED)
+        return False
+
     def solve_captcha(self) -> bool:
         """Menyelesaikan Human Check Captcha secara otomatis."""
         try:
@@ -178,36 +346,41 @@ class GramEdgeBot:
 
             challenge = d.get("challenge", {})
             token = challenge.get("token")
-            question = challenge.get("question", "")
+            fruits = challenge.get("fruits", [])
+            target = challenge.get("target")
 
-            if not token:
-                log("CAPTCHA", "Token challenge tidak ditemukan.", Fore.RED)
-                return False
+            # Decode JWT payload
+            parts = token.split(".")
+            if len(parts) >= 2:
+                payload_b64 = parts[1]
+                payload_b64 += "=" * ((4 - len(payload_b64) % 4) % 4)
+                payload = json.loads(base64.b64decode(payload_b64).decode("utf-8"))
+                target = payload.get("target", target)
 
-            part = token.split(".")[0]
-            decoded = base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)).decode("utf-8")
-            token_info = json.loads(decoded)
-            answer = token_info.get("e")
+            try:
+                target_idx = fruits.index(target)
+            except ValueError:
+                target_idx = 0
 
-            log("CAPTCHA", f"Pertanyaan: '{question}' -> Jawaban otomatis: {answer}", Fore.CYAN)
-            time.sleep(2.5)
+            log("CAPTCHA", f"Menyelesaikan captcha: pilih '{target}' (indeks {target_idx})...", Fore.YELLOW)
+            time.sleep(2)
 
             r_ver = requests.post(f"{API_BASE}/human", json={
                 "telegramId": self.telegram_id,
                 "initData": self.init_data,
-                "action": "verify",
                 "token": token,
-                "answer": answer
+                "answerIndex": target_idx
             }, headers=self.headers, verify=False, timeout=20)
-            dv = r_ver.json()
-            if dv.get("ok"):
-                log("CAPTCHA", "✓ Captcha Berhasil Dipecahkan Secara Otomatis!", Fore.GREEN)
+            
+            d_ver = r_ver.json()
+            if d_ver.get("ok"):
+                log("CAPTCHA", "✓ Human Check berhasil diselesaikan!", Fore.GREEN)
                 return True
             else:
-                log("CAPTCHA", f"Gagal verifikasi captcha: {dv.get('error')}", Fore.RED)
+                log("CAPTCHA", f"Gagal verifikasi captcha: {d_ver.get('error')}", Fore.RED)
                 return False
         except Exception as e:
-            log("CAPTCHA", f"Error solving captcha: {e}", Fore.RED)
+            log("CAPTCHA", f"Error solver captcha: {e}", Fore.RED)
             return False
 
     def register_or_load(self):
@@ -227,6 +400,10 @@ class GramEdgeBot:
                 self.balance = u.get("egBalance", 0)
                 log("USER", f"Login Berhasil! User: @{u.get('username', self.username)} | Saldo: {self.balance} MM$", Fore.GREEN)
                 return u
+            elif "unauthorized" in str(d.get("error", "")).lower() or "expired" in str(d.get("error", "")).lower():
+                log("USER", f"Sesi initData kedaluwarsa ({d.get('error')}).", Fore.YELLOW)
+                if self.refresh_init_data_if_needed():
+                    return self.register_or_load()
             else:
                 log("USER", f"Gagal load user: {d.get('error')}", Fore.RED)
         except Exception as e:
@@ -246,6 +423,9 @@ class GramEdgeBot:
                 log("LOGIN", f"✓ Bonus Login: +{d.get('reward', 0)} MM$ | Saldo: {self.balance} MM$", Fore.GREEN)
             elif "Already claimed" in str(d.get("error", "")):
                 log("LOGIN", "Bonus login hari ini sudah diambil.", Fore.YELLOW)
+            elif "unauthorized" in str(d.get("error", "")).lower():
+                if self.refresh_init_data_if_needed():
+                    return self.claim_daily_login()
         except Exception as e:
             log("LOGIN", f"Error claim login: {e}", Fore.RED)
 
@@ -258,6 +438,9 @@ class GramEdgeBot:
             )
             d = r.json()
             if not d.get("success"):
+                if "unauthorized" in str(d.get("error", "")).lower():
+                    if self.refresh_init_data_if_needed():
+                        return self.check_and_claim_farm()
                 return None
 
             farm_data = d.get("farm", {})
@@ -336,8 +519,9 @@ class GramEdgeBot:
                         time.sleep(3)
                     else:
                         break
+
             except Exception as e:
-                log("FARM", f"Error farm claim {slot_id}: {e}", Fore.RED)
+                log("FARM", f"Error _do_farm_claim {name}: {e}", Fore.RED)
 
     def watch_daily_ads(self):
         """Klaim SEMUA iklan harian (GigaPub, Adsgram Task, Adsgram Video) hingga tuntas."""
@@ -348,6 +532,9 @@ class GramEdgeBot:
             )
             d = r.json()
             if not d.get("success"):
+                if "unauthorized" in str(d.get("error", "")).lower():
+                    if self.refresh_init_data_if_needed():
+                        return self.watch_daily_ads()
                 return
 
             networks = d.get("networks", [])
@@ -478,6 +665,8 @@ class GramEdgeBot:
         print(f"\n{Fore.GREEN}═══ GRAM EDGE FARM — SMART AUTO BOT AKTIF ═══{Style.RESET_ALL}")
         print(f"{Fore.YELLOW}User: {self.username} (ID: {self.telegram_id})")
         print(f"Fitur: Auto Panen Farm + Auto Bypass Adsgram S2S + GigaPub + Captcha Solver")
+        if self.session_file:
+            print(f"Auto-Refresh initData: {Fore.CYAN}AKTIF (via Telethon: {self.session_file}){Style.RESET_ALL}")
         print(f"Tekan Ctrl+C kapan saja untuk berhenti.{Style.RESET_ALL}\n")
 
         self.register_or_load()
@@ -512,48 +701,40 @@ class GramEdgeBot:
                 log("LOOP", f"Error di loop: {e}", Fore.RED)
                 time.sleep(5)
 
-def manual_login():
-    print(f"\n{Fore.CYAN}═══ INPUT INIT DATA MANUAL ═══{Style.RESET_ALL}")
-    print("Salin query string initData dari DevTools Telegram Web (TonEdge Mini App).")
-    init_data = input("\nMasukkan initData: ").strip()
-    if not init_data:
-        print(f"{Fore.RED}[!] Input tidak boleh kosong.{Style.RESET_ALL}")
-        return None
-    account = {"init_data": init_data}
-    save_config(account)
-    print(f"{Fore.GREEN}✓ initData berhasil disimpan ke active_account.json!{Style.RESET_ALL}")
-    return account
-
 def main():
     while True:
         cfg = load_config()
         has_init = bool(cfg.get("init_data"))
         user_info = parse_user_from_init_data(cfg.get("init_data", ""))
         user_label = f"@{user_info.get('username')}" if user_info.get('username') else (user_info.get('first_name') or "Belum Ada")
-        status_str = f"{user_label} (Siap)" if has_init else "Belum Input"
+        
+        session_info = f" [{cfg.get('session_file', '')}]" if cfg.get('session_file') else ""
+        status_str = f"{user_label}{session_info} (Siap)" if has_init else "Belum Login"
 
         print(f"""
 {Fore.GREEN}╔════════════════════════════════════════════════════════════╗
 ║             GRAM EDGE FARM — SMART AUTO BOT                ║
 ║   Smart Farm Priority • Auto Captcha Solver • Daily Ads    ║
 ╠════════════════════════════════════════════════════════════╣
-║  Akun Aktif : {status_str.ljust(44)}║
+║  Akun Aktif : {status_str.ljust(44)[:44]}║
 ╠════════════════════════════════════════════════════════════╣
-║  [1] Login / Ganti Init Data Manual                        ║
+║  [1] Login Telegram Telethon (Auto Refresh initData)       ║
 ║  [2] Start Bot                                             ║
 ║  [0] Keluar                                                ║
 ╚════════════════════════════════════════════════════════════╝{Style.RESET_ALL}""")
         pilih = input("Pilih menu (0-2): ").strip()
         if pilih == "1":
-            manual_login()
+            telethon_login_interactive()
             input("\nTekan Enter untuk kembali ke menu...")
         elif pilih == "2":
             if not has_init:
-                print(f"{Fore.YELLOW}initData belum diinput. Silakan pilih Menu 1 terlebih dahulu.{Style.RESET_ALL}")
-                manual_login()
+                print(f"{Fore.YELLOW}Belum ada akun aktif. Silakan login terlebih dahulu via Telethon.{Style.RESET_ALL}")
+                telethon_login_interactive()
                 cfg = load_config()
+            
             if cfg.get("init_data"):
-                bot = GramEdgeBot(cfg.get("init_data"))
+                session_file = cfg.get("session_file")
+                bot = GramEdgeBot(cfg.get("init_data"), session_file=session_file)
                 try:
                     bot.run_smart_mode()
                 except KeyboardInterrupt:
