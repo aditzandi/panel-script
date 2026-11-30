@@ -8,12 +8,61 @@ import io
 import requests
 from PIL import Image, ImageDraw, ImageFont
 
+# ================= KREDENSIAL DEFAULT =================
+DEFAULT_APIKEY     = "f7457613bf1330fe8086b923de6dbccd"
+DEFAULT_EMAIL      = "cyberex04@gmail.com"
+DEFAULT_PASSWORD   = "1januari2013"
+DEFAULT_YT_USER_ID = "799542"
+DEFAULT_YT_APP_ID  = "app_2ab9f91c84656ac5b078cc0f"
+# ======================================================
+
+HOST               = "https://claimtrx.com"
+IN_URL             = "https://api.waryono.my.id/in.php"
+RES_URL            = "https://api.waryono.my.id/res.php"
+TURNSTILE_SITEKEY  = "0x4AAAAAAA3a78IiE1GGrmei"
+CONFIG_FILE        = "ClaimTRX.json"
+
+# ANSI Colors
+HITAM  = "\033[0;30m"
+MERAH  = "\033[0;31m"
+HIJAU  = "\033[0;32m"
+KUNING = "\033[0;33m"
+BIRU   = "\033[0;34m"
+CYAN   = "\033[0;36m"
+PUTIH  = "\033[0;37m"
+RESET  = "\033[0m"
+
+session = requests.Session()
+
+def clear_screen():
+    os.system('cls' if os.name == 'nt' else 'clear')
+
+def timer(seconds, prefix="[!] please wait"):
+    wait_time = int(seconds)
+    frames = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷']
+    frame_count = len(frames)
+    current_frame = 0
+    frame_delay = 0.1
+
+    while wait_time > 0:
+        start_time = time.time()
+        while (time.time() - start_time) < 1:
+            hours = wait_time // 3600
+            minutes = (wait_time % 3600) // 60
+            secs = wait_time % 60
+            formatted = f"{hours:02d}:{minutes:02d}:{secs:02d}"
+            spinner = frames[current_frame]
+            sys.stdout.write(f"\r{PUTIH}{prefix}{HIJAU} {formatted} {PUTIH}{spinner}")
+            sys.stdout.flush()
+            time.sleep(frame_delay)
+            current_frame = (current_frame + 1) % frame_count
+            if (time.time() - start_time) >= 1:
+                break
+        wait_time -= 1
+    sys.stdout.write("\r" + " " * 45 + "\r")
+    sys.stdout.flush()
+
 def generate_yt_screenshot(title: str, handle: str) -> str:
-    """
-    Generates a realistic mobile-style YouTube channel screenshot
-    with 'Disubscribe' (Subscribed) active state.
-    Returns: base64-encoded JPEG string.
-    """
     W, H = 720, 1280
     BG_COLOR = (15, 15, 15)
     CARD_BG = (39, 39, 39)
@@ -93,66 +142,10 @@ def generate_yt_screenshot(title: str, handle: str) -> str:
     draw.text((110, 960), f"Video Terbaru - {title[:25]}", fill=TEXT_WHITE, font=font_handle)
     draw.text((110, 995), f"{title[:20]} \u2022 1.2 rb x ditonton \u2022 1 hari lalu", fill=TEXT_GRAY, font=font_handle)
     
-    # Save & Base64
     buf = io.BytesIO()
     img.save(buf, format='JPEG', quality=90)
     buf.seek(0)
     return base64.b64encode(buf.read()).decode('utf-8')
-
-# ================= KREDENSIAL DEFAULT =================
-DEFAULT_APIKEY     = "f7457613bf1330fe8086b923de6dbccd"
-DEFAULT_EMAIL      = "cyberex04@gmail.com"
-DEFAULT_PASSWORD   = "1januari2013"
-DEFAULT_YT_USER_ID = "799542"
-DEFAULT_YT_APP_ID  = "app_2ab9f91c84656ac5b078cc0f"
-# ======================================================
-
-HOST               = "https://feyorra.top"
-IN_URL             = "https://api.waryono.my.id/in.php"
-RES_URL            = "https://api.waryono.my.id/res.php"
-TURNSTILE_SITEKEY  = "0x4AAAAAAA3a78IiE1GGrmei"
-CONFIG_FILE        = "Feyyora.json"
-
-# ANSI Colors
-HITAM  = "\033[0;30m"
-MERAH  = "\033[0;31m"
-HIJAU  = "\033[0;32m"
-KUNING = "\033[0;33m"
-BIRU   = "\033[0;34m"
-CYAN   = "\033[0;36m"
-PUTIH  = "\033[0;37m"
-RESET  = "\033[0m"
-
-# Inisialisasi HTTP Session
-session = requests.Session()
-
-def clear_screen():
-    os.system('cls' if os.name == 'nt' else 'clear')
-
-def timer(seconds, prefix="[!] please wait"):
-    wait_time = int(seconds)
-    frames = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷']
-    frame_count = len(frames)
-    current_frame = 0
-    frame_delay = 0.1
-
-    while wait_time > 0:
-        start_time = time.time()
-        while (time.time() - start_time) < 1:
-            hours = wait_time // 3600
-            minutes = (wait_time % 3600) // 60
-            secs = wait_time % 60
-            formatted = f"{hours:02d}:{minutes:02d}:{secs:02d}"
-            spinner = frames[current_frame]
-            sys.stdout.write(f"\r{PUTIH}{prefix}{HIJAU} {formatted} {PUTIH}{spinner}")
-            sys.stdout.flush()
-            time.sleep(frame_delay)
-            current_frame = (current_frame + 1) % frame_count
-            if (time.time() - start_time) >= 1:
-                break
-        wait_time -= 1
-    sys.stdout.write("\r" + " " * 45 + "\r")
-    sys.stdout.flush()
 
 def load_config():
     if not os.path.exists(CONFIG_FILE):
@@ -235,10 +228,9 @@ def cloud_solve(apikey, sitekey, method):
 
 def check_login():
     headers = {
-        "host": "feyorra.top",
-        "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Mobile Safari/537.36",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "referer": "https://feyorra.top/"
+        "referer": "https://claimtrx.com/"
     }
     try:
         r = session.get(f"{HOST}/dashboard", headers=headers, timeout=30)
@@ -247,12 +239,11 @@ def check_login():
         return False
 
 def do_login(apikey, email, pwd):
-    print(f"{PUTIH}[LOGIN] Mengambil halaman login...")
+    print(f"{PUTIH}[LOGIN] Mengambil halaman login ClaimTRX...")
     headers = {
-        "host": "feyorra.top",
-        "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Mobile Safari/537.36",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "referer": "https://feyorra.top/"
+        "referer": "https://claimtrx.com/"
     }
     try:
         r = session.get(f"{HOST}/login", headers=headers, timeout=30)
@@ -268,7 +259,7 @@ def do_login(apikey, email, pwd):
 
     m_key = re.search(r'data-sitekey="(0x4[A-Za-z0-9]+)"', r.text)
     login_sitekey = m_key.group(1) if m_key else TURNSTILE_SITEKEY
-    print(f"{PUTIH}[LOGIN] Sitekey: {CYAN}{login_sitekey}")
+    print(f"{PUTIH}[LOGIN] CSRF: {CYAN}{csrf[:15]}... {PUTIH}Sitekey: {CYAN}{login_sitekey}{RESET}")
 
     print(f"{PUTIH}[LOGIN] Solving Turnstile...")
     cap = cloud_solve(apikey, login_sitekey, "turnstile")
@@ -279,16 +270,18 @@ def do_login(apikey, email, pwd):
     print(f"{PUTIH}[LOGIN] Mengirim data login...")
     payload = {
         "csrf_token_name": csrf,
-        "email": email,
+        "login_email": email,
         "password": pwd,
         "captcha": "turnstile",
         "cf-turnstile-response": cap,
         "g-recaptcha-response": cap
     }
     post_headers = headers.copy()
-    post_headers["content-type"] = "application/x-www-form-urlencoded"
-    post_headers["origin"] = "https://feyorra.top"
-    post_headers["referer"] = "https://feyorra.top/login"
+    post_headers.update({
+        "content-type": "application/x-www-form-urlencoded",
+        "origin": "https://claimtrx.com",
+        "referer": "https://claimtrx.com/login"
+    })
 
     try:
         session.post(f"{HOST}/auth/login", data=payload, headers=post_headers, timeout=30)
@@ -297,7 +290,7 @@ def do_login(apikey, email, pwd):
         return False
 
     if check_login():
-        print(f"{HIJAU}[LOGIN] Berhasil login!{RESET}")
+        print(f"{HIJAU}[LOGIN] Berhasil login ke ClaimTRX!{RESET}")
         return True
 
     print(f"{MERAH}[LOGIN] Gagal login. Cek email/password.{RESET}")
@@ -305,30 +298,33 @@ def do_login(apikey, email, pwd):
 
 def get_balance():
     headers = {
-        "host": "feyorra.top",
-        "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Mobile Safari/537.36",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "referer": "https://feyorra.top/"
+        "referer": "https://claimtrx.com/"
     }
     try:
         dash = session.get(f"{HOST}/dashboard", headers=headers, timeout=30).text
-        m = re.search(r'Main Balance</h3>\s*<p>([^<]+)</p>', dash)
-        return m.group(1) if m else "Unknown"
+        m = re.search(r'Balance.*?font-18">([^<]+)</h2>', dash, re.S)
+        if m:
+            clean_bal = m.group(1).replace("Coins", "").strip()
+            return clean_bal
+        return "0"
     except:
         return "Unknown"
 
 # --- 1. FAUCET CLAIM ---
 def claim_faucet_once(apikey):
     headers = {
-        "host": "feyorra.top",
-        "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Mobile Safari/537.36",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "referer": "https://feyorra.top/"
+        "referer": "https://claimtrx.com/"
     }
     post_headers = headers.copy()
-    post_headers["origin"] = "https://feyorra.top"
-    post_headers["content-type"] = "application/x-www-form-urlencoded"
-    post_headers["referer"] = "https://feyorra.top/faucet"
+    post_headers.update({
+        "origin": "https://claimtrx.com",
+        "content-type": "application/x-www-form-urlencoded",
+        "referer": "https://claimtrx.com/faucet"
+    })
 
     try:
         r = session.get(f"{HOST}/faucet", headers=headers, timeout=30)
@@ -346,7 +342,7 @@ def claim_faucet_once(apikey):
 
     m_lock = re.search(r'Earn <b>(\d+) more coins</b>', faucet, re.I)
     if m_lock:
-        print(f"{KUNING}[FAUCET] Faucet terkunci (butuh {m_lock.group(1)} Coins lagi). Farming task lain dulu...{RESET}")
+        print(f"{KUNING}[FAUCET TERKUNCI] Butuh {m_lock.group(1)} Coins lagi untuk unlock faucet!{RESET}")
         return {"status": "locked"}
 
     m_csrf = re.search(r'<input[^>]*name="csrf_token_name"[^>]*value="([^"]+)"', faucet, re.I)
@@ -355,8 +351,12 @@ def claim_faucet_once(apikey):
     if m_csrf and m_tok:
         csrf = m_csrf.group(1)
         tok = m_tok.group(1)
-        print(f"{PUTIH}[FAUCET] Ready to claim! Solving Turnstile...{RESET}")
-        cap = cloud_solve(apikey, TURNSTILE_SITEKEY, "turnstile")
+
+        m_site = re.search(r'data-sitekey="(0x[^"]+)"', faucet)
+        sitekey = m_site.group(1) if m_site else TURNSTILE_SITEKEY
+
+        print(f"{PUTIH}[FAUCET] Ready to claim! Solving Turnstile ({sitekey})...{RESET}")
+        cap = cloud_solve(apikey, sitekey, "turnstile")
         if cap:
             data = {
                 "csrf_token_name": csrf,
@@ -384,7 +384,7 @@ def claim_faucet_once(apikey):
                 print(f"{MERAH}[FAUCET] Gagal submit: {e}{RESET}")
                 return {"status": "error"}
     else:
-        wait_time = 0
+        wait_time = 60
         m_wait = re.search(r'var wait = (\d+)', faucet, re.I)
         if m_wait:
             wait_time = int(m_wait.group(1))
@@ -397,14 +397,13 @@ def claim_faucet_once(apikey):
 # --- 2. PTC ADS ---
 def run_ptc_once(apikey):
     headers = {
-        "host": "feyorra.top",
-        "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Mobile Safari/537.36",
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-        "referer": "https://feyorra.top/"
+        "referer": "https://claimtrx.com/"
     }
     try:
         r = session.get(f"{HOST}/ptc", headers=headers, timeout=30)
-        ptc_ids = list(set(re.findall(r"window\.location\s*=\s*'https://feyorra\.top/ptc/view/(\d+)'", r.text, re.I)))
+        ptc_ids = list(set(re.findall(r"window\.location\s*=\s*'https://claimtrx\.com/ptc/view/(\d+)'", r.text, re.I)))
     except Exception as e:
         print(f"{MERAH}[PTC] Gagal ambil list: {e}{RESET}")
         return 0
@@ -422,7 +421,7 @@ def run_ptc_once(apikey):
         except:
             continue
 
-        m_key = re.search(r'data-sitekey="(0x4[A-Za-z0-9]+)"', view)
+        m_key = re.search(r'data-sitekey="(0x[^"]+)"', view)
         ptc_sitekey = m_key.group(1) if m_key else TURNSTILE_SITEKEY
 
         m_timer = re.search(r'let timer = (\d+);', view, re.I)
@@ -446,9 +445,11 @@ def run_ptc_once(apikey):
                     "token": tok
                 }
                 b_hd = headers.copy()
-                b_hd["origin"] = "https://feyorra.top"
-                b_hd["content-type"] = "application/x-www-form-urlencoded"
-                b_hd["referer"] = f"https://feyorra.top/ptc/view/{pid}"
+                b_hd.update({
+                    "origin": "https://claimtrx.com",
+                    "content-type": "application/x-www-form-urlencoded",
+                    "referer": f"https://claimtrx.com/ptc/view/{pid}"
+                })
                 try:
                     v_res = session.post(f"{HOST}/ptc/verify/{pid}", data=p_data, headers=b_hd, timeout=30).text
                     m_win = re.search(r"title:\s*'([\d\.]+) Coins has been added to your balance'", v_res, re.I)
@@ -466,10 +467,9 @@ def run_ptc_once(apikey):
 def run_aviso_tasks():
     print(f"{PUTIH}[AVISO] Memeriksa task video YouTube Aviso...{RESET}")
     headers = {
-        "host": "feyorra.top",
         "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Mobile Safari/537.36",
         "accept": "*/*",
-        "referer": "https://feyorra.top/"
+        "referer": "https://claimtrx.com/"
     }
     try:
         yt_page = session.get(f"{HOST}/offerwall/youtube", headers=headers, timeout=30).text
@@ -495,8 +495,8 @@ def run_aviso_tasks():
         "host": "aviso.bz",
         "content-type": "application/json",
         "x-api-key": conf['api_key'],
-        "origin": "https://feyorra.top",
-        "referer": "https://feyorra.top/",
+        "origin": "https://claimtrx.com",
+        "referer": "https://claimtrx.com/",
         "user-agent": headers["user-agent"],
         "accept": "*/*"
     }
@@ -553,8 +553,8 @@ def run_yt_sub_once(app_id, user_id):
     headers = {
         "accept": "*/*",
         "accept-language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
-        "origin": "https://feyorra.top",
-        "referer": "https://feyorra.top/",
+        "origin": "https://claimtrx.com",
+        "referer": "https://claimtrx.com/",
         "sec-ch-ua": '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
         "sec-ch-ua-mobile": "?0",
         "sec-ch-ua-platform": '"Windows"',
@@ -599,7 +599,7 @@ def run_yt_sub_once(app_id, user_id):
     print(f"{PUTIH}         Target : {CYAN}{ch_title}{PUTIH} ({KUNING}{ch_handle}{PUTIH}){RESET}")
     print(f"{PUTIH}         Reward : {HIJAU}+{reward} {curr}{RESET}")
 
-    print(f"{PUTIH}[YT-SUB] Generate proof via yt_generator...{RESET}")
+    print(f"{PUTIH}[YT-SUB] Generate proof screenshot...{RESET}")
     try:
         b64_img = generate_yt_screenshot(ch_title, ch_handle)
         img_bytes = base64.b64decode(b64_img)
@@ -621,28 +621,39 @@ def run_yt_sub_once(app_id, user_id):
         'response_mode': 'json'
     }
 
-    try:
-        sub_res = requests.post(submit_url, data=form_data, files=files, headers=headers, timeout=45)
-        sj = sub_res.json()
-        if sj.get("status") == "success":
-            msg = sj.get("message", "Task approved and reward credited.")
-            print(f"{HIJAU}[YT-SUB] SUCCESS! {PUTIH}{msg}{RESET}")
-            return {"status": "success"}
-        elif sj.get("status") == "cooldown":
-            cd = int(sj.get("retry_after", 60))
-            print(f"{KUNING}[YT-SUB] Cooldown: {cd}s.{RESET}")
-            return {"status": "cooldown", "wait": cd}
-        else:
-            print(f"{MERAH}[YT-SUB] Gagal: {sj.get('message', sub_res.text)}{RESET}")
+    max_retries = 3
+    for attempt in range(1, max_retries + 1):
+        try:
+            sub_res = requests.post(submit_url, data=form_data, files=files, headers=headers, timeout=45)
+            sj = sub_res.json()
+            if sj.get("status") == "success":
+                msg = sj.get("message", "Task approved and reward credited.")
+                print(f"{HIJAU}[YT-SUB] SUCCESS! {PUTIH}{msg}{RESET}")
+                return {"status": "success"}
+            elif sj.get("status") == "cooldown":
+                cd = int(sj.get("retry_after", 60))
+                print(f"{KUNING}[YT-SUB] Cooldown: {cd}s.{RESET}")
+                return {"status": "cooldown", "wait": cd}
+            else:
+                err_msg = sj.get("message", sub_res.text)
+                if "temporarily busy" in err_msg.lower() and attempt < max_retries:
+                    print(f"{KUNING}[YT-SUB] Server busy (percobaan {attempt}/{max_retries}), coba lagi dalam 15s...{RESET}")
+                    timer(15, "  retrying submit...")
+                    continue
+                print(f"{MERAH}[YT-SUB] Gagal: {err_msg}{RESET}")
+                wait_busy = 60 if "busy" in err_msg.lower() else 10
+                return {"status": "error", "wait": wait_busy}
+        except Exception as e:
+            if attempt < max_retries:
+                timer(10, "  error retry...")
+                continue
+            print(f"{MERAH}[YT-SUB] Error saat submit: {e}{RESET}")
             return {"status": "error", "wait": 10}
-    except Exception as e:
-        print(f"{MERAH}[YT-SUB] Error saat submit: {e}{RESET}")
-        return {"status": "error", "wait": 10}
 
 # --- SMART BOT ENGINE (ALL-IN-ONE) ---
-def run_smart_bot(apikey, yt_app, yt_user):
+def run_smart_bot(apikey, email, pwd, yt_app, yt_user):
     print(f"{CYAN}=============================================={RESET}")
-    print(f"{HIJAU}      [SMART BOT] AUTO FARMING STARTED{RESET}")
+    print(f"{HIJAU}      [SMART BOT] AUTO FARMING CLAIMTRX{RESET}")
     print(f"{PUTIH}   Prioritas Utama : FAUCET CLAIM{RESET}")
     print(f"{PUTIH}   Farming Rotasi  : YouTube Sub + PTC + Aviso{RESET}")
     print(f"{CYAN}=============================================={RESET}")
@@ -652,12 +663,20 @@ def run_smart_bot(apikey, yt_app, yt_user):
     faucet_locked = False
 
     while True:
+        # Validasi sesi login
+        if not check_login():
+            print(f"{KUNING}[SMART] Sesi login expired. Melakukan auto-login ulang...{RESET}")
+            if not do_login(apikey, email, pwd):
+                print(f"{MERAH}[SMART] Auto-login gagal! Cek email/password.{RESET}")
+                timer(60, "  retry login...")
+                continue
+
         now = time.time()
         print(f"\n{PUTIH}[SMART] Saldo Sekarang : {CYAN}{get_balance()} Coins{RESET}")
 
         # ---------------- PRIORITAS UTAMA: FAUCET ----------------
         if now >= next_faucet_time:
-            print(f"{PUTIH}\n--- [PRIORITAS 1] Memeriksa Faucet ---{RESET}")
+            print(f"{PUTIH}\n--- [PRIORITAS 1] Memeriksa Faucet ClaimTRX ---{RESET}")
             f_res = claim_faucet_once(apikey)
             status = f_res.get("status")
 
@@ -665,7 +684,7 @@ def run_smart_bot(apikey, yt_app, yt_user):
                 wait_sec = f_res.get("wait", 60)
                 next_faucet_time = time.time() + wait_sec
                 faucet_locked = False
-                print(f"{HIJAU}[FAUCET] Sukses/Cooldown aktif: {wait_sec}s. Faucet aman!{RESET}")
+                print(f"{HIJAU}[FAUCET] Sukses/Cooldown: {wait_sec}s. Faucet aman!{RESET}")
             elif status == "locked":
                 faucet_locked = True
                 print(f"{KUNING}[FAUCET TERKUNCI] Butuh koin untuk unlock faucet! Mengaktifkan rotasi farming (YT Sub, PTC, Aviso)...{RESET}")
@@ -684,11 +703,10 @@ def run_smart_bot(apikey, yt_app, yt_user):
             print(f"{PUTIH}[SMART] Faucet cooldown: {KUNING}{sisa_fc}s{RESET}")
 
         # ---------------- ROTASI FARMING (2, 3, 4) ----------------
-        # Dijalankan saat faucet sedang terkunci (locked) atau sedang menunggu cooldown faucet
         need_farming = faucet_locked or (now < next_faucet_time)
 
         if need_farming:
-            # 2. Farming YouTube Subscribe (MakeYouTask)
+            # Rotasi A: YouTube Subscribe
             if now >= next_yt_sub_time:
                 print(f"{PUTIH}\n--- [ROTASI 1] Farming YouTube Subscribe ---{RESET}")
                 yt_res = run_yt_sub_once(yt_app, yt_user)
@@ -704,15 +722,14 @@ def run_smart_bot(apikey, yt_app, yt_user):
                 sisa_yt = int(next_yt_sub_time - now)
                 print(f"{PUTIH}[SMART] YouTube Subscribe cooldown: {KUNING}{sisa_yt}s{RESET}")
 
-            # 3. Farming PTC Internal Feyorra
+            # Rotasi B: PTC Ads Internal ClaimTRX
             print(f"{PUTIH}\n--- [ROTASI 2] Farming PTC Ads ---{RESET}")
             run_ptc_once(apikey)
 
-            # 4. Farming YouTube Video Aviso
+            # Rotasi C: YouTube Aviso
             print(f"{PUTIH}\n--- [ROTASI 3] Farming YouTube Aviso ---{RESET}")
             run_aviso_tasks()
 
-            # Jika sebelumnya faucet terkunci, langsung reset timer faucet agar dicoba dicek lagi
             if faucet_locked:
                 print(f"{HIJAU}[SMART] Rotasi selesai, cek ulang status koin & unlock Faucet...{RESET}")
                 next_faucet_time = 0
@@ -743,11 +760,11 @@ def main():
     while True:
         clear_screen()
         print(f"{CYAN}==============================================")
-        print(f"{PUTIH}       FEYORRA AUTO BOT (PYTHON EDITION)")
+        print(f"{PUTIH}       CLAIMTRX AUTO BOT (PYTHON EDITION)")
         print(f"{HIJAU}       Dev: MoneyMaker_w / Smart Bot")
         print(f"{CYAN}=============================================={RESET}")
         print(" [1] Config Akun (Email, Password, API Key & YT)")
-        print(" [2] Run Smart Bot (Auto Faucet + PTC + Aviso + YT Sub)")
+        print(" [2] Run Smart Bot (Auto Faucet + YT Sub + PTC + Aviso)")
         print(" [0] Exit")
         print(f"{CYAN}=============================================={RESET}")
         opt = input(f"{KUNING} Pilih > {RESET}").strip()
@@ -757,7 +774,7 @@ def main():
             print(f"{CYAN}=== UPDATE CONFIG AKUN ==={RESET}")
             print(f"{PUTIH}(Tekan ENTER jika tidak ingin mengubah nilai){RESET}\n")
             newkey = input(f"{PUTIH}API Key Waryono (sekarang: {apikey}) : {KUNING}").strip()
-            newemail = input(f"{PUTIH}Email Feyorra   (sekarang: {email}) : {KUNING}").strip()
+            newemail = input(f"{PUTIH}Email ClaimTRX  (sekarang: {email}) : {KUNING}").strip()
             newpass = input(f"{PUTIH}Password Baru   : {KUNING}").strip()
             new_user = input(f"{PUTIH}MakeYouTask User ID (sekarang: {yt_user}) : {KUNING}").strip()
             new_app = input(f"{PUTIH}MakeYouTask App ID  (sekarang: {yt_app}) : {KUNING}").strip()
@@ -782,7 +799,7 @@ def main():
         elif opt == '2':
             clear_screen()
             if not check_login():
-                print(f"{KUNING}Memeriksa sesi login Feyorra...{RESET}")
+                print(f"{KUNING}Memeriksa sesi login ClaimTRX...{RESET}")
                 if not do_login(apikey, email, pwd):
                     print(f"{MERAH}Login gagal! Periksa email/password di menu [1] Config.{RESET}")
                     input(f"{PUTIH}Tekan Enter untuk kembali...{RESET}")
@@ -790,7 +807,7 @@ def main():
             else:
                 print(f"{HIJAU}Sesi login valid.{RESET}")
 
-            run_smart_bot(apikey, yt_app, yt_user)
+            run_smart_bot(apikey, email, pwd, yt_app, yt_user)
             input(f"\n{PUTIH}Tekan Enter untuk kembali ke menu...{RESET}")
 
         elif opt == '0':
