@@ -40,7 +40,7 @@ CONFIG = {
                 {"label": "tap.coin.de", "file": "tap.py"},
                 {"label": "Minitasky", "file": "minitasky.py"},
                 {"label": "myt", "file": "myt.py"},
-                {"label": "Feyyora", "file": "Feyyora.py"},
+                {"label": "ClaimTRX", "file": "ClaimTRX.py"},
             ],
         },
         {
