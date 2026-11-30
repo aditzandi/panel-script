@@ -12,8 +12,8 @@ from PIL import Image, ImageDraw, ImageFont
 DEFAULT_APIKEY     = "f7457613bf1330fe8086b923de6dbccd"
 DEFAULT_EMAIL      = "cyberex04@gmail.com"
 DEFAULT_PASSWORD   = "1januari2013"
-DEFAULT_YT_USER_ID = "799542"
-DEFAULT_YT_APP_ID  = "app_2ab9f91c84656ac5b078cc0f"
+DEFAULT_YT_USER_ID = "779047"
+DEFAULT_YT_APP_ID  = "app_23127246449dc34f83269249"
 # ======================================================
 
 HOST               = "https://claimtrx.com"
