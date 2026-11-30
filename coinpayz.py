@@ -410,22 +410,47 @@ def run_task_once(session):
         res = session.post(submit_url, multipart=mp, headers=headers, timeout=45)
         mp.close()
         res_text = res.text
-        
-        # Cek hasil submit
-        if "has been added" in res_text or "successfully" in res_text.lower() or "reward credited" in res_text.lower() or res.status_code == 200:
+
+        # --- Deteksi hasil submit secara presisi ---
+        soup_res = BeautifulSoup(res_text, 'html.parser')
+
+        # Cek REJECTION / FAILURE dulu
+        alert_danger = soup_res.find('div', class_='alert-danger')
+        alert_warning = soup_res.find('div', class_='alert-warning')
+        if alert_danger or alert_warning:
+            msg_el = alert_danger or alert_warning
+            msg = msg_el.get_text(strip=True)
+            print(f"{MERAH}[REJECTED] Task #{task_id} ditolak server: {msg}{RESET}")
+            return {"status": "rejected", "wait": 20}
+
+        # Cek SUCCESS: harus ada .alert-success di dalam .tasks-flash-wrapper
+        flash_wrapper = soup_res.find('div', class_='tasks-flash-wrapper')
+        alert_success = soup_res.find('div', class_='alert-success')
+        is_success = False
+        success_msg = ""
+        if alert_success:
+            success_msg = alert_success.get_text(strip=True)
+            is_success = True
+        elif flash_wrapper and 'task coin' in flash_wrapper.get_text(strip=True).lower():
+            success_msg = flash_wrapper.get_text(strip=True)
+            is_success = True
+
+        if is_success:
             new_task = parse_task(res_text)
             new_bal = new_task.get("balance", balance)
-            print(f"{HIJAU}[SUCCESS] Bukti terkirim & Task #{task_id} selesai! Saldo Baru: {CYAN}{new_bal}{RESET}")
-            
-            # Jika halaman setelah submit menampilkan cooldown, gunakan waktu tersebut
+            print(f"{HIJAU}[SUCCESS] Task #{task_id} disetujui! {PUTIH}{success_msg[:80]}{RESET}")
+            print(f"{HIJAU}[+] Saldo Baru: {CYAN}{new_bal}{RESET}")
+            # Jika halaman setelah submit sudah ada cooldown, ikuti cooldown server
             if new_task.get("status") == "cooldown":
                 cd = new_task.get("cooldown_sec", 600)
-                print(f"{KUNING}[COOLDOWN] Server mengharuskan jeda {cd} detik sebelum task berikutnya.{RESET}")
+                print(f"{KUNING}[COOLDOWN] Server jeda {cd}s sebelum task berikutnya.{RESET}")
                 return {"status": "cooldown", "wait": cd + 2}
             return {"status": "success", "wait": 10}
-        else:
-            print(f"{KUNING}[INFO] Status submit: HTTP {res.status_code}{RESET}")
-            return {"status": "submitted", "wait": 15}
+
+        # Jika tidak ada alert apapun (pending review / status tidak jelas)
+        print(f"{KUNING}[PENDING] Task #{task_id} dikirim, menunggu verifikasi server (HTTP {res.status_code}).{RESET}")
+        return {"status": "pending", "wait": 20}
+
     except Exception as e:
         mp.close()
         print(f"{MERAH}[-] Error saat submit: {e}{RESET}")
