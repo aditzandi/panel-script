@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 ╔══════════════════════════════════════════════════════════════╗
-║   FOOD EMPIRE TYCOON — ULTIMATE STANDALONE BOT v2.1         ║
+║   FOOD EMPIRE TYCOON — ULTIMATE STANDALONE BOT v2.2         ║
 ║   Auto-login Telethon | Cloudflare Auto-Bypass | VIP        ║
 ╚══════════════════════════════════════════════════════════════╝
 
@@ -418,6 +418,14 @@ class FoodEmpireBot:
         self.last_path       = 0
         self.last_task       = 0
         self.last_ach        = 0
+        self.last_festival   = 0
+        self.last_rush       = 0
+        self.last_vip_chest  = 0
+        self.last_gifts      = 0
+        self.last_cg         = 0
+        self.last_skill      = 0
+        self._last_tier_log  = 0
+        self._tier_cash_fail = 0  # timestamp when cash was insufficient for tier
 
         # Session stats
         self.vip_served_total  = 0
@@ -553,11 +561,39 @@ class FoodEmpireBot:
                     add_log("SP", f"Tamu Spesial diklaim: +{cash_rew:,.0f} Cash | +{gems_rew} Gems", "cyan")
             self.last_sp = now
 
-    # ── Auto Upgrade (Stasiun + Staf + Dapur + Tier) ──────────
-    # ── Upgrade & Restoran Tier UP (Fokus Level Kurang) ────────
+        # VIP Chest harian (vc == 2 siap buka)
+        if now - self.last_vip_chest > 1800:
+            self.last_vip_chest = now
+            r_vc = self.api("vip_chest")
+            if r_vc.get("ok"):
+                rew = r_vc.get("reward", {})
+                add_log("VIP-CHEST", f"👑 Peti VIP Harian Dibuka: {rew}", "bold yellow")
+
+        # Kirim & Klaim Kado Teman (gift_all & gift_claim)
+        if now - self.last_gifts > 3600:
+            self.last_gifts = now
+            r_ga = self.api("gift_all", {})
+            if r_ga.get("ok"):
+                add_log("GIFTS", "💝 Kado harian dikirim ke semua teman!", "magenta")
+            r_gc = self.api("gift_claim", {})
+            if r_gc.get("ok") and r_gc.get("reward"):
+                rew = r_gc.get("reward", {})
+                add_log("GIFTS", f"🎁 Kado teman dibuka: {rew}", "bold magenta")
+
+        # Community Goal / Global Deliver (cg_claim)
+        if now - self.last_cg > 1800:
+            self.last_cg = now
+            r_cg = self.api("cg_claim")
+            if r_cg.get("ok"):
+                rew = r_cg.get("reward", {})
+                g = rew.get("gems", 0)
+                bm = rew.get("boost_min", 0)
+                add_log("COMMUNITY", f"🏆 Community Goal Diklaim! +{g} Gems | +{bm}m Boost", "bold green")
+
+    # ── Upgrade Restoran: Tier-First Logic ─────────────────────
     def do_upgrade(self, state: dict):
         now = time.time()
-        if now - self.last_upgrade < 10:
+        if now - self.last_upgrade < 60:
             return
         self.last_upgrade = now
 
@@ -565,70 +601,102 @@ class FoodEmpireBot:
         if not isinstance(stations, dict) or not stations:
             return
 
-        # 1. Deteksi Target Level Minimal untuk Tier UP
-        # Contoh: Jika tier server minta 'All stations must be level 125', bot catat target = 125
-        target_lvl = self.tier_req_target or 125
+        # Normalisasi stations — server bisa kembalikan int atau dict {lv: N, ...}
+        st_levels = {}
+        for k, v in stations.items():
+            if isinstance(v, (int, float)):
+                st_levels[k] = int(v)
+            elif isinstance(v, dict):
+                # format {lv: 113, ...} atau {level: 113}
+                lv = v.get("lv") or v.get("level") or v.get("l") or 0
+                st_levels[k] = int(lv)
 
-        # Cari stasiun yang levelnya masih di bawah target dan urutkan dari level paling rendah (paling kurang)
-        under_target = {k: v for k, v in stations.items() if isinstance(v, (int, float)) and v < target_lvl}
-        
-        if under_target:
-            # Urutkan dari level terkecil agar merata mencapai target tier
-            sorted_stations = sorted(under_target.keys(), key=lambda k: stations[k])
-            focus_st = sorted_stations[0]
-            add_log("TIER-REQ", f"Fokus stasiun kurang: '{focus_st}' Lv.{stations[focus_st]} -> Target Lv.{target_lvl}", "bold magenta")
-            
-            # Prioritaskan upgrade stasiun yang levelnya paling kurang
-            for st_name in sorted_stations:
-                r = self.api("station", {"key": st_name, "n": 1})
-                if r.get("ok"):
-                    lvl = r.get("state", {}).get("stations", {}).get(st_name, stations[st_name] + 1)
-                    stations[st_name] = lvl
-                    add_log("UPGRADE-PRIO", f"Stasiun Prioritas '{st_name}' Lv.{lvl} / {target_lvl}", "bold yellow")
-                    # Update state global
-                    if "state" in r:
-                        with stats_lock:
-                            game_state.update(r["state"])
-        else:
-            # Jika semua stasiun sudah memenuhi target, upgrade normal bergilir
-            sorted_all = sorted(stations.keys(), key=lambda k: stations[k])
-            for st_name in sorted_all:
-                r = self.api("station", {"key": st_name, "n": 1})
-                if r.get("ok"):
-                    lvl = r.get("state", {}).get("stations", {}).get(st_name, "?")
-                    add_log("UPGRADE", f"Stasiun '{st_name}' Lv.{lvl}", "yellow")
+        if not st_levels:
+            return
 
-        # 2. Upgrade semua staf (chef, waiter, manager)
-        staff = state.get("staff", {})
-        for s_name in list(staff.keys()) or ["chef", "waiter", "manager"]:
-            r = self.api("staff", {"key": s_name, "n": 1})
-            if r.get("ok"):
-                lvl = r.get("state", {}).get("staff", {}).get(s_name, "?")
-                add_log("STAFF", f"Staf '{s_name}' Lv.{lvl}", "yellow")
-
-        # 3. Upgrade peralatan Dapur (eq_up)
-        for eq_name in ["oven", "fridge", "espresso", "grill"]:
-            r = self.api("eq_up", {"key": eq_name})
-            if r.get("ok"):
-                lvl = r.get("state", {}).get("eq", {}).get(eq_name, "?")
-                add_log("DAPUR", f"Dapur '{eq_name}' Lv.{lvl}", "yellow")
-
-        # 4. Coba naikkan tier restoran
-        r = self.api("tier")
-        if r.get("ok"):
-            new_tier = r.get("new_tier", "?")
+        # === STEP 1: Coba naik tier dulu ===
+        r_tier = self.api("tier")
+        if r_tier.get("ok"):
+            new_tier = r_tier.get("new_tier", "?")
             add_log("TIER-UP", f"🎉 RESTORAN NAIK KE TIER {new_tier}!!!", "bold green")
             with stats_lock:
                 player_info["tier"] = new_tier
-            self.tier_req_target = 0 # reset untuk tier selanjutnya
-        else:
-            err = r.get("error", "")
-            if err:
-                import re
-                m = re.search(r'level\s+(\d+)', err, re.IGNORECASE)
-                if m:
-                    self.tier_req_target = int(m.group(1))
-                add_log("TIER-CHECK", f"Syarat Naik Tier: {err}", "dim cyan")
+            self.tier_req_target = 0
+            return  # naik tier — selesai untuk cycle ini
+
+        tier_err = r_tier.get("error", "")
+
+        # Deteksi dari error: level berapa yang diperlukan
+        import re as _re
+        m = _re.search(r'level\s+(\d+)', tier_err, _re.IGNORECASE)
+        if m:
+            self.tier_req_target = int(m.group(1))
+
+        target_lvl = self.tier_req_target or 125
+
+        # === STEP 2: Cek apakah gagalnya karena cash atau karena level kurang ===
+        is_cash_issue = any(w in tier_err.lower() for w in ["cash", "money", "gold", "coin"])
+        is_level_issue = any(w in tier_err.lower() for w in ["level", "station", "must"])
+
+        if is_cash_issue and not is_level_issue:
+            # Semua stasiun sudah cukup tapi cash tidak cukup
+            if now - getattr(self, '_last_tier_log', 0) > 300:
+                self._last_tier_log = now
+                add_log("TIER-WAIT", f"Semua stasiun OK tapi cash belum cukup untuk tier naik", "dim cyan")
+            
+            # Smart Reinvest: Naikkan stasiun termurah bertahap untuk push Rate/s
+            sorted_all = sorted(st_levels.keys(), key=lambda k: st_levels[k])
+            for st_name in sorted_all:
+                r_st = self.api("station", {"key": st_name, "n": 1})
+                if r_st.get("ok"):
+                    new_st = r_st.get("state", {}).get("stations", {})
+                    raw_lv = new_st.get(st_name, {})
+                    new_lv = raw_lv.get("lv") if isinstance(raw_lv, dict) else (raw_lv or st_levels[st_name] + 1)
+                    st_levels[st_name] = int(new_lv)
+                    add_log("RATE-BOOST", f"Reinvest '{st_name}' Lv.{int(new_lv)} (Menaikkan Income/s)", "yellow")
+                    if "state" in r_st:
+                        with stats_lock:
+                            game_state.update(r_st["state"])
+                    break
+                else:
+                    break
+            return
+
+        # === STEP 3: Ada stasiun yang levelnya kurang — upgrade HANYA yang kurang ===
+        under_target = {k: v for k, v in st_levels.items() if v < target_lvl}
+
+        if not under_target:
+            # Tidak ada yang kurang tapi tier gagal — log dan tunggu
+            if now - getattr(self, '_last_tier_log', 0) > 300:
+                self._last_tier_log = now
+                add_log("TIER-CHECK", f"Syarat: {tier_err}", "dim cyan")
+            return
+
+        # Urutkan dari level terkecil (paling butuh naik)
+        sorted_st = sorted(under_target.keys(), key=lambda k: st_levels[k])
+        focus = sorted_st[0]
+        add_log("TIER-REQ", f"Upgrade '{focus}' Lv.{st_levels[focus]} → Target Lv.{target_lvl}", "bold magenta")
+
+        for st_name in sorted_st:
+            r = self.api("station", {"key": st_name, "n": 1})
+            if r.get("ok"):
+                new_st = r.get("state", {}).get("stations", {})
+                # Ambil level baru (handle int atau dict)
+                raw_lv = new_st.get(st_name, {})
+                if isinstance(raw_lv, dict):
+                    new_lv = raw_lv.get("lv") or raw_lv.get("level") or st_levels[st_name] + 1
+                else:
+                    new_lv = raw_lv or st_levels[st_name] + 1
+                st_levels[st_name] = int(new_lv)
+                add_log("UPGRADE", f"'{st_name}' Lv.{int(new_lv)} / {target_lvl}", "bold yellow")
+                if "state" in r:
+                    with stats_lock:
+                        game_state.update(r["state"])
+            else:
+                err_st = r.get("error", "")
+                if any(w in err_st.lower() for w in ["cash", "money", "gold"]):
+                    add_log("UPGRADE-CASH", f"Cash belum cukup upgrade '{st_name}'", "dim yellow")
+                    break  # stop — jangan buang request lagi
 
     # ── Farm (Perkebunan: Panen, Deteksi Sayur Kurang, & Tanam)
     def do_farm(self, state: dict):
@@ -926,6 +994,113 @@ class FoodEmpireBot:
                             self.gems_earned_total += g
                             add_log("ACH-CLAIM", f"Pencapaian '{a_name}' Diklaim! +{g} Gems", "bold green")
 
+    # ── Winter Festival Auto-Collect ──────────────────────────
+    def do_festival(self, state: dict):
+        now = time.time()
+        if now - self.last_festival < 30:
+            return
+        self.last_festival = now
+
+        fe = state.get("fe", {})
+        if not isinstance(fe, dict):
+            fe = {}
+
+        # 1. Selalu jalankan fe_collect untuk panen produksi festival
+        r = self.api("fe_collect", {})
+        if r.get("ok"):
+            rew = r.get("reward", r.get("fe", {}))
+            add_log("FESTIVAL", f"Festival collect berhasil! {rew}", "bold green")
+            if "state" in r:
+                with stats_lock:
+                    game_state.update(r["state"])
+        else:
+            # Jika rdy terindikasi atau coba fallback endpoint fe_claim
+            if fe.get("rdy", 0) > 0:
+                r2 = self.api("fe_claim", {})
+                if r2.get("ok"):
+                    add_log("FESTIVAL", "Festival claim berhasil!", "bold green")
+
+        # 2. Tonton iklan festival jika ada kuota (fe.adl > 0)
+        adl = fe.get("adl", 0)
+        if adl and adl > 0:
+            banner = self._get_adsgram_banner(block_id=ADSGRAM_BLOCK)
+            if banner:
+                tracking = self._get_tracking_urls(banner)
+                if tracking:
+                    if "render" in tracking: self._fire(tracking["render"])
+                    if "show" in tracking:   self._fire(tracking["show"])
+                    watch = 10 + random.uniform(0, 5)
+                    add_log("FESTIVAL-AD", f"Nonton iklan festival {watch:.1f}s...", "dim cyan")
+                    time.sleep(watch)
+                    if "reward" in tracking: self._fire(tracking["reward"])
+                    time.sleep(2)
+                    r_ad = self.api("fe_ad", {})
+                    if not r_ad.get("ok"):
+                        r_ad = self.api("fe_boost", {})
+                    if r_ad.get("ok"):
+                        add_log("FESTIVAL-AD", f"Festival iklan diklaim! Sisa: {adl-1}", "bold yellow")
+
+        # 3. Upgrade festival item jika ada (fe.lv)
+        lv_dict = fe.get("lv", {})
+        if isinstance(lv_dict, dict):
+            for item_key, item_lv in lv_dict.items():
+                if isinstance(item_lv, int) and item_lv == 0:
+                    r_buy = self.api("fe_buy", {"key": item_key})
+                    if r_buy.get("ok"):
+                        add_log("FESTIVAL-BUY", f"Festival item '{item_key}' upgrade!", "green")
+                        break
+
+        # 4. Brew/produksi
+        jar = fe.get("jar", 0)
+        req = fe.get("req", 5)
+        if isinstance(jar, int) and isinstance(req, int) and jar >= req:
+            r_brew = self.api("fe_brew", {})
+            if r_brew.get("ok"):
+                add_log("FESTIVAL-BREW", f"Festival brew berhasil! (jar={jar})", "bold cyan")
+            else:
+                r_make = self.api("fe_make", {})
+                if r_make.get("ok"):
+                    add_log("FESTIVAL-MAKE", "Festival make berhasil!", "bold cyan")
+
+    # ── Rush Hour Auto-Play ────────────────────────────────────
+    def do_rush(self, state: dict):
+        now = time.time()
+        if now - self.last_rush < 120:
+            return
+
+        rush = state.get("rush", {})
+        if not isinstance(rush, dict):
+            return
+
+        left = rush.get("left", 0)
+        if left <= 0:
+            return
+
+        self.last_rush = now
+        add_log("RUSH", f"Rush Hour! Percobaan tersisa: {left}", "bold magenta")
+
+        r = self.api("rush_start", {})
+        if r.get("ok"):
+            sec = rush.get("sec", 30)
+            add_log("RUSH", f"Rush Hour dimulai! Durasi: {sec}s — simulasi servis...", "magenta")
+            rush_taps = random.randint(200, 400)
+            time.sleep(min(sec, 15))
+            r2 = self.api("rush_end", {"score": rush_taps})
+            if r2.get("ok"):
+                rew = r2.get("reward", {})
+                gems = rew.get("gems", 0) if isinstance(rew, dict) else 0
+                tips = rew.get("tips", 0) if isinstance(rew, dict) else 0
+                self.gems_earned_total += gems
+                self.ton_earned_total += tips
+                add_log("RUSH-WIN", f"Rush Hour selesai! +{gems} Gems | +{tips} TON", "bold green")
+            else:
+                r3 = self.api("rush_claim", {})
+                if r3.get("ok"):
+                    add_log("RUSH-WIN", "Rush Hour diklaim!", "bold green")
+        else:
+            err = r.get("error", "")
+            add_log("RUSH-ERR", f"Rush Hour gagal: {err}", "dim red")
+
     # ── Path Quest Tracker (Banjir Gems untuk TON) ─────────────
     def do_path_quests(self, state: dict):
         now = time.time()
@@ -1047,6 +1222,7 @@ class FoodEmpireBot:
 
     # ── Adsgram /adv ──────────────────────────────────────────
     def _get_adsgram_banner(self, block_id: str = ADSGRAM_BLOCK) -> dict | None:
+        now = time.time()
         # Build data_check_string as base64url (sama persis seperti SDK)
         dcs_b64 = base64.b64encode(
             self.data_check_string.encode()
@@ -1079,12 +1255,36 @@ class FoodEmpireBot:
             if r.status_code == 200:
                 d = r.json()
                 if "error" in d:
-                    add_log("ADV-ERR", f"[{block_id}] " + d["error"], "red")
+                    err_msg = d["error"]
+                    # Session too old = initData expired, backoff 1 jam, alert user sekali
+                    if "old" in err_msg.lower() or "expired" in err_msg.lower() or "session" in err_msg.lower():
+                        if now - getattr(self, '_adsgram_expired_log', 0) > 3600:
+                            self._adsgram_expired_log = now
+                            add_log("ADV-EXPIRED", "⚠️  initData KADALUARSA! Paste initData baru via menu 1", "bold red")
+                        self._adsgram_session_ok = False
+                    else:
+                        add_log("ADV-ERR", f"[{block_id}] {err_msg}", "red")
                     return None
+                self._adsgram_session_ok = True
                 return d
-            add_log("ADV-ERR", f"[{block_id}] HTTP {r.status_code}: {r.text[:80]}", "red")
+            # HTTP error — hanya log sekali per 5 menit agar tidak spam
+            if now - getattr(self, '_adsgram_http_err_log', 0) > 300:
+                self._adsgram_http_err_log = now
+                try:
+                    err_body = r.json()
+                    err_msg  = err_body.get("error", r.text[:80])
+                    if "old" in err_msg.lower() or "session" in err_msg.lower():
+                        if now - getattr(self, '_adsgram_expired_log', 0) > 3600:
+                            self._adsgram_expired_log = now
+                            add_log("ADV-EXPIRED", "⚠️  initData KADALUARSA! Paste initData baru via menu 1", "bold red")
+                    else:
+                        add_log("ADV-ERR", f"[{block_id}] HTTP {r.status_code}: {err_msg}", "red")
+                except Exception:
+                    add_log("ADV-ERR", f"[{block_id}] HTTP {r.status_code}: {r.text[:80]}", "red")
         except Exception as e:
-            add_log("ADV-ERR", f"[{block_id}] " + str(e), "red")
+            if now - getattr(self, '_adsgram_conn_err_log', 0) > 300:
+                self._adsgram_conn_err_log = now
+                add_log("ADV-ERR", f"[{block_id}] {str(e)}", "red")
         return None
 
     def _get_tracking_urls(self, banner_data: dict) -> dict:
@@ -1191,6 +1391,10 @@ class FoodEmpireBot:
             vip_left = state.get("vip", {}).get("left", 0) if isinstance(state.get("vip"), dict) else 0
 
         if vip_left <= 0:
+            # Log sekali per 10 menit agar tidak spam
+            if now - getattr(self, '_last_vip_skip_log', 0) > 600:
+                self._last_vip_skip_log = now
+                add_log("VIP-SKIP", "VIP habis hari ini atau tidak ada tamu", "dim")
             return
         if vip_next > 0 and now < vip_next:
             rem = int(vip_next - now)
@@ -1313,7 +1517,11 @@ class FoodEmpireBot:
             cycle += 1
             self.total_cycles = cycle
             try:
-                taps  = random.randint(50, 100)
+                # Dynamic Burst Taps: Lebih kencang saat boost x2 atau rush hour aktif!
+                with stats_lock:
+                    is_boosted = (game_state.get("boost_ads_left", 0) > 0) or (game_state.get("rush", {}).get("left", 0) > 0)
+                
+                taps = random.randint(180, 320) if is_boosted else random.randint(60, 110)
                 state = self.do_sync(taps=taps)
 
                 if state:
@@ -1365,6 +1573,12 @@ class FoodEmpireBot:
                     if cycle % 3 == 0:
                         self.do_quests(state)
 
+                    # Winter Festival auto-collect (cooldown internal 60s)
+                    self.do_festival(state)
+
+                    # Rush Hour auto-play (cooldown internal 120s)
+                    self.do_rush(state)
+
                     # Profil update setiap 20 cycle
                     if cycle % 20 == 0:
                         self.do_profile()
@@ -1392,7 +1606,7 @@ class FoodEmpireBot:
 def make_header() -> Panel:
     art = Text(justify="center")
     art.append("╔══════════════════════════════════════════╗\n", style="bold cyan")
-    art.append("║  FOOD EMPIRE TYCOON — ULTIMATE BOT v2   ║\n", style="bold cyan")
+    art.append("║  FOOD EMPIRE TYCOON — ULTIMATE BOT v2.2 ║\n", style="bold cyan")
     art.append("║  Auto-Claim | VIP Headless | Full Power  ║\n", style="bold cyan")
     art.append("╚══════════════════════════════════════════╝\n", style="bold cyan")
     art.append("  Telethon Auto-Login | No Browser Needed  ", style="dim white")
