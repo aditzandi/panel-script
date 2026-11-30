@@ -317,8 +317,9 @@ class RedtubeBot:
             st = self.post("earn", {"action": "spinStart"})
             if st.get("ok"):
                 time.sleep(AD_WATCH_DELAY)
+                # Action yang benar adalah "spin" (bukan "spinClaim")
                 cl = self.post("earn", {
-                    "action": "spinClaim",
+                    "action": "spin",
                     "startTime": st.get("startTime"),
                     "signature": st.get("signature")
                 })
@@ -345,35 +346,58 @@ class RedtubeBot:
             watched = user.get(field, 0)
 
             if watched >= limit:
+                log("ADS", f"[{label}] Sudah selesai hari ini ({watched}/{limit}). Skip.", Fore.YELLOW)
                 continue
 
             log("ADS", f"Menjalankan misi Daily Ads: [{label}] (Progress: {watched}/{limit})...", Fore.YELLOW)
             while watched < limit:
                 self.check_and_claim_farm()
 
-                st = self.post("earn", {"action": "adCardStart", "network": ad_id})
+                # Action yang benar: "adStart" (bukan "adCardStart")
+                show_start = int(time.time() * 1000)
+                st = self.post("earn", {"action": "adStart", "network": ad_id})
                 if not st.get("ok"):
-                    err = st.get("error", "")
-                    if "cycle_cooldown" in str(err) or "limit" in str(err):
+                    err = str(st.get("error", ""))
+                    log("ADS", f"[-] [{label}] adStart gagal: {err}", Fore.RED)
+                    if any(x in err for x in ["cycle_cooldown", "daily_limit", "limit", "ads_locked"]):
                         log("ADS", f"[-] [{label}] Selesai / Sedang cooldown.", Fore.YELLOW)
                         break
                     time.sleep(5)
                     break
 
+                # Simulasi menonton iklan
                 time.sleep(AD_WATCH_DELAY)
+                view_ms = int(time.time() * 1000) - show_start
+
+                # Action yang benar: "claimAdReward" (bukan "adCardClaim"), + viewMs
                 cl = self.post("earn", {
-                    "action": "adCardClaim",
+                    "action": "claimAdReward",
                     "network": ad_id,
                     "startTime": st.get("startTime"),
-                    "signature": st.get("signature")
+                    "signature": st.get("signature"),
+                    "viewMs": view_ms
                 })
 
-                if cl.get("ok"):
-                    watched = cl.get("watched", watched + 1)
-                    log("ADS", f"✓ [{label}] Berhasil: +{cl.get('reward')} RDC ({watched}/{limit}) | Saldo: {cl.get('balance', '?')} RDC", Fore.GREEN)
+                # Retry jika "ad_not_confirmed" (server AdsGram belum konfirmasi)
+                for retry in range(7):
+                    if not (cl and cl.get("error") == "ad_not_confirmed"):
+                        break
+                    log("ADS", f"[-] [{label}] Menunggu konfirmasi iklan dari server... ({retry+1}/7)", Fore.YELLOW)
+                    time.sleep(1500 / 1000)
+                    cl = self.post("earn", {
+                        "action": "claimAdReward",
+                        "network": ad_id,
+                        "startTime": st.get("startTime"),
+                        "signature": st.get("signature"),
+                        "viewMs": view_ms
+                    })
+
+                if cl and cl.get("ok"):
+                    watched = cl.get("countToday", watched + 1)
+                    log("ADS", f"✓ [{label}] Berhasil: +{cl.get('reward')} RDC ({watched}/{cl.get('dailyLimit', limit)}) | Saldo: {cl.get('balance', '?')} RDC", Fore.GREEN)
                     time.sleep(2)
                 else:
-                    log("ADS", f"[-] [{label}] Gagal claim: {cl.get('error')}", Fore.RED)
+                    log("ADS", f"[-] [{label}] Gagal claimAdReward: {cl.get('error') if cl else 'no response'}", Fore.RED)
                     break
 
     def play_one_game_round(self):
