@@ -351,8 +351,9 @@ async def get_init_data(client: TelegramClient) -> str | None:
 # ═══════════════════════════════════════════════════════════════
 
 class FoodEmpireBot:
-    def __init__(self, init_data: str):
+    def __init__(self, init_data: str, tg_client: TelegramClient | None = None):
         self.init_data     = init_data
+        self.tg_client     = tg_client
         self.base_url      = GAME_API
         self._parse_init_data()
 
@@ -465,6 +466,30 @@ class FoodEmpireBot:
             self.data_check_string = ""
 
     # ── API Call ──────────────────────────────────────────────
+    def refresh_init_data_sync(self) -> bool:
+        """Refresh initData secara otomatis menggunakan Telethon client jika terhubung."""
+        if not self.tg_client:
+            return False
+        try:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            new_init = loop.run_until_complete(get_init_data(self.tg_client))
+            loop.close()
+            if new_init:
+                self.update_init_data(new_init)
+                cfg_path = BASE_DIR / "config.json"
+                cfg_data = {}
+                if cfg_path.exists():
+                    try: cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                    except Exception: pass
+                cfg_data["init_data"] = new_init
+                cfg_path.write_text(json.dumps(cfg_data, indent=2, ensure_ascii=False), encoding="utf-8")
+                add_log("AUTH", "initData berhasil di-refresh otomatis via Telethon!", "bold green")
+                return True
+        except Exception as e:
+            add_log("AUTH-ERR", f"Gagal auto-refresh Telethon: {e}", "red")
+        return False
+
     def api(self, action: str, payload: dict = None, taps: int = 0) -> dict:
         url  = f"{self.base_url}/{action}"
         body = payload.copy() if payload else {}
@@ -478,7 +503,13 @@ class FoodEmpireBot:
                 add_log("CF-ERR", "HTTP 403 — cloudscraper sedang retry...", "yellow")
                 return {"ok": False, "error": "Cloudflare 403"}
             elif r.status_code == 401:
-                add_log("AUTH", "Session expired! Refresh initData via menu 3", "yellow")
+                add_log("AUTH", "Session expired! Mencoba auto-refresh via Telethon...", "yellow")
+                if self.refresh_init_data_sync():
+                    # Retry dengan initData baru
+                    body["init"] = self.init_data
+                    r_retry = self.session.post(url, json=body, timeout=20)
+                    if r_retry.status_code == 200:
+                        return r_retry.json()
                 return {"ok": False, "error": "Unauthorized"}
             return {"ok": False, "error": f"HTTP {r.status_code}: {r.text[:100]}"}
         except Exception as e:
@@ -1657,17 +1688,18 @@ def make_log_panel(n: int = 25) -> Panel:
     return Panel(text, title="[bold]LOG AKTIVITAS[/bold]", border_style="blue", padding=(0, 1))
 
 
-def make_menu_panel(logged_in: bool) -> Panel:
+def make_menu_panel(has_account: bool, has_tg: bool) -> Panel:
     table = Table(box=box.SIMPLE, show_header=False, padding=(0, 2))
     table.add_column("Key",    width=4)
     table.add_column("Action")
 
-    table.add_row("[bold cyan]1[/bold cyan]",    "Masukkan / Update initData")
-    if logged_in:
+    tg_status = "[bold green]Terhubung[/bold green]" if has_tg else "[yellow]Belum Login[/yellow]"
+    table.add_row("[bold cyan]1[/bold cyan]",    f"Login Telegram (Telethon OTP) [{tg_status}]")
+    if has_account:
         if bot_running:
             table.add_row("[bold red]2[/bold red]",    "STOP Bot")
         else:
-            table.add_row("[bold green]2[/bold green]", "START Bot")
+            table.add_row("[bold green]2[/bold green]", "START Bot (Auto-Refresh Aktif)")
     table.add_row("[bold red]0[/bold red]",        "Keluar")
 
     return Panel(table, title="[bold]MENU[/bold]", border_style="yellow")
@@ -1689,26 +1721,52 @@ async def main():
     console.print(make_header())
     console.print()
 
-    # Auto-detect phone dari sesi sebelumnya
+    # 1. Coba auto-connect session Telethon jika ada file session
     saved_phone = ""
     if PHONE_FILE.exists():
         saved_phone = PHONE_FILE.read_text(encoding="utf-8").strip()
-        if saved_phone:
-            console.print(f"[dim]Nomor terakhir: {saved_phone}[/dim]")
 
-    # Auto-load initData dari config.json jika tersedia
-    cfg_init = load_config_init_data()
-    if cfg_init:
-        init_data = cfg_init
-        bot_obj = FoodEmpireBot(init_data)
-        console.print(f"[dim]initData dimuat dari config.json ({bot_obj.tg_name} / ID: {bot_obj.tg_id})[/dim]")
+    session_files = list(SESSION_DIR.glob("*.session"))
+    if session_files:
+        sess_name = session_files[0].stem
+        client_test = TelegramClient(str(SESSION_DIR / sess_name), TG_API_ID, TG_API_HASH)
+        try:
+            await client_test.connect()
+            if await client_test.is_user_authorized():
+                tg_client = client_test
+                me = await tg_client.get_me()
+                console.print(f"[bold green]Telethon terhubung otomatis: {me.first_name} (ID: {me.id})[/bold green]")
+                # Coba ambil initData fresh dari Telegram
+                fresh_init = await get_init_data(tg_client)
+                if fresh_init:
+                    init_data = fresh_init
+                    bot_obj = FoodEmpireBot(init_data, tg_client=tg_client)
+                    cfg_path = BASE_DIR / "config.json"
+                    cfg_data = {}
+                    if cfg_path.exists():
+                        try: cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                        except Exception: pass
+                    cfg_data["init_data"] = init_data
+                    cfg_path.write_text(json.dumps(cfg_data, indent=2, ensure_ascii=False), encoding="utf-8")
+                    console.print(f"[green]initData fresh berhasil diambil dari Telegram via Telethon![/green]")
+        except Exception as e:
+            console.print(f"[yellow]Sesi Telethon sebelumnya tidak aktif: {e}[/yellow]")
+
+    # 2. Fallback: muat initData dari config.json jika belum ada
+    if not bot_obj:
+        cfg_init = load_config_init_data()
+        if cfg_init:
+            init_data = cfg_init
+            bot_obj = FoodEmpireBot(init_data, tg_client=tg_client)
+            console.print(f"[dim]initData dimuat dari config.json ({bot_obj.tg_name} / ID: {bot_obj.tg_id})[/dim]")
 
     console.print("[dim]Cloudflare bypass: otomatis via cloudscraper[/dim]")
     console.print()
 
     while True:
-        can_start = (bot_obj is not None)
-        console.print(make_menu_panel(logged_in=can_start))
+        has_account = (bot_obj is not None)
+        has_tg = (tg_client is not None)
+        console.print(make_menu_panel(has_account=has_account, has_tg=has_tg))
 
         if bot_obj:
             console.print(Columns([
@@ -1721,10 +1779,10 @@ async def main():
         console.print()
 
         valid_choices = ["0", "1"]
-        if can_start:
+        if has_account:
             valid_choices.append("2")
 
-        default_choice = "2" if (can_start and not bot_running) else "1"
+        default_choice = "2" if (has_account and not bot_running) else "1"
 
         choice = Prompt.ask(
             "[bold white]Pilih menu[/bold white]",
@@ -1738,34 +1796,44 @@ async def main():
             bot_running = False
             if bot_thread and bot_thread.is_alive():
                 bot_thread.join(timeout=5)
+            if tg_client and tg_client.is_connected():
+                await tg_client.disconnect()
             console.print("[yellow]Sampai jumpa![/yellow]")
             break
 
-        # ── 1: Masukkan / Update initData ────────────────────
+        # ── 1: Login Telegram (Telethon OTP) ────────────────
         elif choice == "1":
-            new_init = Prompt.ask("[bold cyan]Paste initData[/bold cyan]").strip()
-            if new_init:
-                cfg_path = BASE_DIR / "config.json"
-                cfg_data = {}
-                if cfg_path.exists():
-                    try:
-                        cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
-                    except Exception:
+            phone_prompt = f" ({saved_phone})" if saved_phone else ""
+            input_phone = Prompt.ask(f"[bold cyan]Masukkan nomor HP Telegram [+62...]{phone_prompt}[/bold cyan]").strip()
+            if not input_phone and saved_phone:
+                input_phone = saved_phone
+            if input_phone:
+                client = await telethon_login(input_phone)
+                if client:
+                    tg_client = client
+                    saved_phone = input_phone
+                    console.print("[cyan]Mengambil initData otomatis dari bot Telegram...[/cyan]")
+                    new_init = await get_init_data(tg_client)
+                    if new_init:
+                        init_data = new_init
+                        if bot_obj:
+                            bot_obj.update_init_data(init_data)
+                            bot_obj.tg_client = tg_client
+                        else:
+                            bot_obj = FoodEmpireBot(init_data, tg_client=tg_client)
+                        
+                        cfg_path = BASE_DIR / "config.json"
                         cfg_data = {}
-                cfg_data["init_data"] = new_init
-                cfg_path.write_text(json.dumps(cfg_data, indent=2, ensure_ascii=False), encoding="utf-8")
-
-                init_data = new_init
-                if bot_obj:
-                    bot_obj.update_init_data(init_data)
-                else:
-                    bot_obj = FoodEmpireBot(init_data)
-                console.print(
-                    f"[bold green]initData disimpan ke config.json! "
-                    f"TG ID: {bot_obj.tg_id} | Nama: {bot_obj.tg_name}[/bold green]"
-                )
+                        if cfg_path.exists():
+                            try: cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                            except Exception: pass
+                        cfg_data["init_data"] = init_data
+                        cfg_path.write_text(json.dumps(cfg_data, indent=2, ensure_ascii=False), encoding="utf-8")
+                        console.print(f"[bold green]Berhasil! initData tersinkron otomatis (Player: {bot_obj.tg_name})[/bold green]")
+                    else:
+                        console.print("[yellow]Login Telethon sukses, tetapi gagal mengambil WebApp URL. Pastikan bot FoodEmpireTON_bot aktif.[/yellow]")
             else:
-                console.print("[yellow]Dibatalkan — initData kosong.[/yellow]")
+                console.print("[yellow]Nomor HP kosong.[/yellow]")
             console.print()
             input("Tekan Enter untuk lanjut...")
             console.clear()
@@ -1774,7 +1842,7 @@ async def main():
         # ── 2: Start / Stop Bot ──────────────────────────────
         elif choice == "2":
             if bot_obj is None:
-                console.print("[red]Login dulu (menu 1) atau pastikan config.json ada![/red]")
+                console.print("[red]Login Telethon dulu (menu 1)![/red]")
                 input("Tekan Enter...")
                 continue
 
@@ -1804,11 +1872,10 @@ async def main():
                 bot_thread = threading.Thread(target=_run, daemon=True)
                 bot_thread.start()
 
-                console.print("[bold green]Bot berjalan! Ctrl+C untuk berhenti.[/bold green]")
+                console.print("[bold green]Bot berjalan! Auto-refresh initData aktif via Telethon.[/bold green]")
                 console.print("[dim](Tekan Ctrl+C untuk kembali ke menu)[/dim]")
                 console.print()
 
-                # Live display
                 try:
                     with Live(console=console, refresh_per_second=1, screen=False) as live:
                         while bot_running:
@@ -1823,31 +1890,6 @@ async def main():
 
                 console.clear()
                 console.print(make_header())
-
-        # ── 3: Refresh initData ──────────────────────────────
-        elif choice == "3":
-            if tg_client is None:
-                console.print("[red]Login dulu! (menu 1)[/red]")
-                input("Tekan Enter...")
-                continue
-
-            console.print("[cyan]Memperbarui initData dari Telegram...[/cyan]")
-            new_init = await get_init_data(tg_client)
-            if new_init:
-                init_data = new_init
-                if bot_obj:
-                    bot_obj.update_init_data(init_data)
-                else:
-                    bot_obj = FoodEmpireBot(init_data)
-                console.print(
-                    f"[green]initData diperbarui! auth_date={bot_obj.auth_date}[/green]"
-                )
-            else:
-                console.print("[red]Gagal perbarui initData[/red]")
-            console.print()
-            input("Tekan Enter untuk lanjut...")
-            console.clear()
-            console.print(make_header())
 
 
 if __name__ == "__main__":
