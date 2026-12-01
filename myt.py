@@ -556,15 +556,123 @@ def login_cookie_menu():
             print(f"{MERAH}[-] Gagal sinkronisasi dari Chrome: {e}{RESET}")
             time.sleep(2)
 
+def start_luckywheel_bot():
+    cfg = load_config()
+    cookie_str = cfg.get("cookie", "")
+    if not cookie_str:
+        print(f"{MERAH}[!] Cookie belum diatur! Silakan pilih menu [1] Login Cookie terlebih dahulu.{RESET}")
+        input(f"{PUTIH}Tekan Enter untuk kembali...{RESET}")
+        return
+
+    session = get_session()
+    wheel_url = f"{BASE_URL}/luckywheel"
+    spin_url = f"{BASE_URL}/luckywheel/spin"
+
+    print(f"{CYAN}[*] Menghubungkan ke Lucky Wheel makeyoutask.com...{RESET}")
+    try:
+        resp = session.get(wheel_url, timeout=30)
+    except Exception as e:
+        print(f"{MERAH}[ERROR] Gagal koneksi: {e}{RESET}")
+        input(f"{PUTIH}Tekan Enter untuk kembali...{RESET}")
+        return
+
+    if "Logout" not in resp.text:
+        print(f"{MERAH}[!] Cookie tidak valid atau sudah kedaluwarsa! Silakan perbarui di menu [1].{RESET}")
+        input(f"{PUTIH}Tekan Enter untuk kembali...{RESET}")
+        return
+
+    m_csrf = re.search(r"csrf\s*=\s*['\"]([a-f0-9]+)['\"]", resp.text)
+    if not m_csrf:
+        m_csrf = re.search(r'name=["\']csrf_token_name["\']\s+value=["\']([^"\']+)["\']', resp.text)
+    csrf_token = m_csrf.group(1) if m_csrf else ""
+
+    m_energy = re.search(r"energy\s*=\s*(\d+)", resp.text)
+    m_left = re.search(r"left\s*=\s*(\d+)", resp.text)
+    energy = int(m_energy.group(1)) if m_energy else 0
+    left = int(m_left.group(1)) if m_left else 0
+
+    print(f"{HIJAU}[✓] Terhubung ke Lucky Wheel!{RESET}")
+    print(f"{PUTIH}    Energy    : {CYAN}{energy}{RESET}")
+    print(f"{PUTIH}    Sisa Spin : {HIJAU}{left}{RESET}")
+    print(f"{CYAN}==============================================")
+    print(f"{HIJAU}      BOT LUCKY WHEEL (SPIN) RUNNING...")
+    print(f"{PUTIH}      (Tekan Ctrl+C untuk berhenti)")
+    print(f"{CYAN}=============================================={RESET}\n")
+
+    total_tc_won = 0.0
+    spin_count = 0
+
+    try:
+        while True:
+            if left <= 0 or energy < 25:
+                print(f"{KUNING}[!] Energy ({energy}) atau sisa spin ({left}) tidak mencukupi (min 25 Energy).{RESET}")
+                break
+
+            spin_count += 1
+            print(f"{PUTIH}[Spin #{spin_count}] Mengirim request spin...{RESET}")
+            spin_headers = {
+                "Accept": "*/*",
+                "Referer": wheel_url,
+                "Origin": BASE_URL,
+            }
+            r_spin = session.post(
+                spin_url,
+                data={"csrf_token_name": csrf_token},
+                headers=spin_headers,
+                timeout=30,
+            )
+
+            try:
+                j = r_spin.json()
+            except Exception:
+                print(f"{MERAH}[-] Respons bukan JSON (HTTP {r_spin.status_code}){RESET}")
+                break
+
+            if j.get("csrf"):
+                csrf_token = j["csrf"]
+
+            if not j.get("ok"):
+                err_msg = j.get("msg", "Error tidak diketahui")
+                if "wait for the wheel" in err_msg.lower():
+                    timer(6, "  Menunggu roda berhenti")
+                    continue
+                print(f"{MERAH}[-] Spin dihentikan: {err_msg}{RESET}")
+                break
+
+            reward_type = j.get("type", "")
+            amount = float(j.get("amount", 0))
+            energy = j.get("energy", energy)
+            left = j.get("left", left)
+
+            if reward_type == "tc":
+                total_tc_won += amount
+
+            print(
+                f"{HIJAU}[+] Hasil: +{amount} {reward_type.upper()}{RESET} | "
+                f"Total TC: {CYAN}{total_tc_won}{RESET} | "
+                f"Energy: {PUTIH}{energy}{RESET} | Sisa Spin: {PUTIH}{left}{RESET}"
+            )
+
+            if left <= 0 or energy < 25:
+                print(f"{KUNING}[!] Energy atau sisa spin habis.{RESET}")
+                break
+
+            timer(6, "  Jeda spin server")
+    except KeyboardInterrupt:
+        print(f"\n{KUNING}[*] Bot Spin dihentikan oleh pengguna.{RESET}")
+
+    input(f"\n{PUTIH}Tekan Enter untuk kembali ke menu...{RESET}")
+
 def main():
     while True:
         clear_screen()
         print(f"{CYAN}==============================================")
         print(f"{PUTIH}      MAKEYOUTASK BOT (STANDALONE EDITION)   ")
-        print(f"{HIJAU}      Auto Proof Generator & Task Submitter  ")
+        print(f"{HIJAU}      YouTube Generator & Lucky Wheel Spin   ")
         print(f"{CYAN}=============================================={RESET}")
         print(" [1] Login Cookie")
-        print(" [2] Start Bot")
+        print(" [2] Start Bot YouTube")
+        print(" [3] Start Bot Spin (Lucky Wheel)")
         print(" [0] Exit")
         print(f"{CYAN}=============================================={RESET}")
         opt = input(f"{KUNING}Pilih > {RESET}").strip()
@@ -574,6 +682,9 @@ def main():
         elif opt == '2':
             clear_screen()
             start_bot()
+        elif opt == '3':
+            clear_screen()
+            start_luckywheel_bot()
         elif opt == '0':
             print(f"\n{PUTIH}Sampai jumpa!{RESET}")
             sys.exit(0)
