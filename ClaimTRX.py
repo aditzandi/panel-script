@@ -703,6 +703,7 @@ def run_smart_bot(apikey, email, pwd, yt_app, yt_user):
             print(f"{PUTIH}[SMART] Faucet cooldown: {KUNING}{sisa_fc}s{RESET}")
 
         # ---------------- ROTASI FARMING (2, 3, 4) ----------------
+        now = time.time()
         need_farming = faucet_locked or (now < next_faucet_time)
 
         if need_farming:
@@ -711,13 +712,16 @@ def run_smart_bot(apikey, email, pwd, yt_app, yt_user):
                 print(f"{PUTIH}\n--- [ROTASI 1] Farming YouTube Subscribe ---{RESET}")
                 yt_res = run_yt_sub_once(yt_app, yt_user)
                 if yt_res.get("status") == "cooldown":
-                    next_yt_sub_time = time.time() + yt_res.get("wait", 60)
+                    wait_cd = min(int(yt_res.get("wait", 60)), 60)
+                    next_yt_sub_time = time.time() + wait_cd
                 elif yt_res.get("status") == "success":
                     next_yt_sub_time = time.time() + 60
                 elif yt_res.get("status") == "no_task":
                     next_yt_sub_time = time.time() + 30
                 elif yt_res.get("status") == "limit":
                     next_yt_sub_time = time.time() + 3600
+                else:
+                    next_yt_sub_time = time.time() + min(int(yt_res.get("wait", 30)), 60)
             else:
                 sisa_yt = int(next_yt_sub_time - now)
                 print(f"{PUTIH}[SMART] YouTube Subscribe cooldown: {KUNING}{sisa_yt}s{RESET}")
