@@ -12,8 +12,6 @@ from PIL import Image, ImageDraw, ImageFont
 DEFAULT_APIKEY     = "f7457613bf1330fe8086b923de6dbccd"
 DEFAULT_EMAIL      = "cyberex04@gmail.com"
 DEFAULT_PASSWORD   = "1januari2013"
-DEFAULT_YT_USER_ID = "779047"
-DEFAULT_YT_APP_ID  = "app_23127246449dc34f83269249"
 # ======================================================
 
 HOST               = "https://claimtrx.com"
@@ -152,9 +150,7 @@ def load_config():
         cfg = {
             "apikey": DEFAULT_APIKEY,
             "email": DEFAULT_EMAIL,
-            "password": DEFAULT_PASSWORD,
-            "yt_user_id": DEFAULT_YT_USER_ID,
-            "yt_app_id": DEFAULT_YT_APP_ID
+            "password": DEFAULT_PASSWORD
         }
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=4)
@@ -165,16 +161,12 @@ def load_config():
             if not cfg.get("apikey"): cfg["apikey"] = DEFAULT_APIKEY
             if not cfg.get("email"): cfg["email"] = DEFAULT_EMAIL
             if not cfg.get("password"): cfg["password"] = DEFAULT_PASSWORD
-            if not cfg.get("yt_user_id"): cfg["yt_user_id"] = DEFAULT_YT_USER_ID
-            if not cfg.get("yt_app_id"): cfg["yt_app_id"] = DEFAULT_YT_APP_ID
             return cfg
     except:
         return {
             "apikey": DEFAULT_APIKEY,
             "email": DEFAULT_EMAIL,
-            "password": DEFAULT_PASSWORD,
-            "yt_user_id": DEFAULT_YT_USER_ID,
-            "yt_app_id": DEFAULT_YT_APP_ID
+            "password": DEFAULT_PASSWORD
         }
 
 def save_config(cfg):
@@ -549,6 +541,22 @@ def run_aviso_tasks():
     return count
 
 # --- 4. YOUTUBE SUBSCRIBE (MAKEYOUTASK) ---
+def get_yt_sub_ids():
+    headers = {
+        "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "referer": "https://claimtrx.com/"
+    }
+    try:
+        html = session.get(f"{HOST}/watch-earn", headers=headers, timeout=30).text
+        m_app = re.search(r'app-id="([^"]+)"', html)
+        m_usr = re.search(r'user-id="([^"]+)"', html)
+        if m_app and m_usr:
+            return m_app.group(1).strip(), m_usr.group(1).strip()
+    except:
+        pass
+    return None, None
+
 def run_yt_sub_once(app_id, user_id):
     headers = {
         "accept": "*/*",
@@ -651,15 +659,17 @@ def run_yt_sub_once(app_id, user_id):
             return {"status": "error", "wait": 10}
 
 # --- SMART BOT ENGINE (ALL-IN-ONE) ---
-def run_smart_bot(apikey, email, pwd, yt_app, yt_user):
+def run_smart_bot(apikey, email, pwd):
     print(f"{CYAN}=============================================={RESET}")
     print(f"{HIJAU}      [SMART BOT] AUTO FARMING CLAIMTRX{RESET}")
     print(f"{PUTIH}   Prioritas Utama : FAUCET CLAIM{RESET}")
     print(f"{PUTIH}   Farming Rotasi  : YouTube Sub + PTC + Aviso{RESET}")
     print(f"{CYAN}=============================================={RESET}")
 
+    yt_app, yt_user = get_yt_sub_ids()
+    print(f"{PUTIH}[SMART] YT Sub IDs : {CYAN}{yt_app} / {yt_user}{RESET}")
+
     next_faucet_time = 0
-    next_yt_sub_time = 0
     faucet_locked = False
 
     while True:
@@ -709,13 +719,18 @@ def run_smart_bot(apikey, email, pwd, yt_app, yt_user):
         if need_farming:
             # Rotasi A: YouTube Subscribe (selalu cek langsung ke API agar tidak ketinggalan)
             print(f"{PUTIH}\n--- [ROTASI 1] Memeriksa YouTube Subscribe ---{RESET}")
-            yt_res = run_yt_sub_once(yt_app, yt_user)
-            if yt_res.get("status") == "cooldown":
-                next_yt_sub_time = time.time() + min(int(yt_res.get("wait", 15)), 15)
-            elif yt_res.get("status") == "limit":
-                next_yt_sub_time = time.time() + 300
+            if not yt_app or not yt_user:
+                yt_app, yt_user = get_yt_sub_ids()
+            if yt_app and yt_user:
+                yt_res = run_yt_sub_once(yt_app, yt_user)
+                if yt_res.get("status") == "cooldown":
+                    next_yt_sub_time = time.time() + min(int(yt_res.get("wait", 15)), 15)
+                elif yt_res.get("status") == "limit":
+                    next_yt_sub_time = time.time() + 300
+                else:
+                    next_yt_sub_time = 0
             else:
-                next_yt_sub_time = 0
+                print(f"{KUNING}[YT-SUB] Gagal mengambil App ID / User ID dari ClaimTRX, coba lagi nanti.{RESET}")
 
             # Rotasi B: PTC Ads Internal ClaimTRX
             print(f"{PUTIH}\n--- [ROTASI 2] Farming PTC Ads ---{RESET}")
@@ -749,8 +764,6 @@ def main():
     apikey   = cfg['apikey']
     email    = cfg['email']
     pwd      = cfg['password']
-    yt_user  = cfg['yt_user_id']
-    yt_app   = cfg['yt_app_id']
 
     while True:
         clear_screen()
@@ -758,7 +771,7 @@ def main():
         print(f"{PUTIH}       CLAIMTRX AUTO BOT (PYTHON EDITION)")
         print(f"{HIJAU}       Dev: MoneyMaker_w / Smart Bot")
         print(f"{CYAN}=============================================={RESET}")
-        print(" [1] Config Akun (Email, Password, API Key & YT)")
+        print(" [1] Config Akun (Email, Password & API Key)")
         print(" [2] Run Smart Bot (Auto Faucet + YT Sub + PTC + Aviso)")
         print(" [0] Exit")
         print(f"{CYAN}=============================================={RESET}")
@@ -771,21 +784,15 @@ def main():
             newkey = input(f"{PUTIH}API Key Waryono (sekarang: {apikey}) : {KUNING}").strip()
             newemail = input(f"{PUTIH}Email ClaimTRX  (sekarang: {email}) : {KUNING}").strip()
             newpass = input(f"{PUTIH}Password Baru   : {KUNING}").strip()
-            new_user = input(f"{PUTIH}MakeYouTask User ID (sekarang: {yt_user}) : {KUNING}").strip()
-            new_app = input(f"{PUTIH}MakeYouTask App ID  (sekarang: {yt_app}) : {KUNING}").strip()
 
             if newkey:   cfg['apikey']     = newkey
             if newemail: cfg['email']      = newemail
             if newpass:  cfg['password']   = newpass
-            if new_user: cfg['yt_user_id'] = new_user
-            if new_app:  cfg['yt_app_id']  = new_app
 
             save_config(cfg)
             apikey  = cfg['apikey']
             email   = cfg['email']
             pwd     = cfg['password']
-            yt_user = cfg['yt_user_id']
-            yt_app  = cfg['yt_app_id']
 
             session.cookies.clear()
             print(f"\n{HIJAU}Config berhasil disimpan dan cookie di-reset!{RESET}")
@@ -802,7 +809,7 @@ def main():
             else:
                 print(f"{HIJAU}Sesi login valid.{RESET}")
 
-            run_smart_bot(apikey, email, pwd, yt_app, yt_user)
+            run_smart_bot(apikey, email, pwd)
             input(f"\n{PUTIH}Tekan Enter untuk kembali ke menu...{RESET}")
 
         elif opt == '0':
