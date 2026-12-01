@@ -707,24 +707,15 @@ def run_smart_bot(apikey, email, pwd, yt_app, yt_user):
         need_farming = faucet_locked or (now < next_faucet_time)
 
         if need_farming:
-            # Rotasi A: YouTube Subscribe
-            if now >= next_yt_sub_time:
-                print(f"{PUTIH}\n--- [ROTASI 1] Farming YouTube Subscribe ---{RESET}")
-                yt_res = run_yt_sub_once(yt_app, yt_user)
-                if yt_res.get("status") == "cooldown":
-                    wait_cd = min(int(yt_res.get("wait", 60)), 60)
-                    next_yt_sub_time = time.time() + wait_cd
-                elif yt_res.get("status") == "success":
-                    next_yt_sub_time = time.time() + 60
-                elif yt_res.get("status") == "no_task":
-                    next_yt_sub_time = time.time() + 30
-                elif yt_res.get("status") == "limit":
-                    next_yt_sub_time = time.time() + 3600
-                else:
-                    next_yt_sub_time = time.time() + min(int(yt_res.get("wait", 30)), 60)
+            # Rotasi A: YouTube Subscribe (selalu cek langsung ke API agar tidak ketinggalan)
+            print(f"{PUTIH}\n--- [ROTASI 1] Memeriksa YouTube Subscribe ---{RESET}")
+            yt_res = run_yt_sub_once(yt_app, yt_user)
+            if yt_res.get("status") == "cooldown":
+                next_yt_sub_time = time.time() + min(int(yt_res.get("wait", 15)), 15)
+            elif yt_res.get("status") == "limit":
+                next_yt_sub_time = time.time() + 300
             else:
-                sisa_yt = int(next_yt_sub_time - now)
-                print(f"{PUTIH}[SMART] YouTube Subscribe cooldown: {KUNING}{sisa_yt}s{RESET}")
+                next_yt_sub_time = 0
 
             # Rotasi B: PTC Ads Internal ClaimTRX
             print(f"{PUTIH}\n--- [ROTASI 2] Farming PTC Ads ---{RESET}")
