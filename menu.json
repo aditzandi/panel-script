@@ -41,6 +41,10 @@
           "file": "playnxc.py"
         }
         {
+          "label": "bear",
+          "file": "bear.py"
+        }
+        {
           "label": "FoodEmpire",
           "file": "FoodEmpire.py"
         }
