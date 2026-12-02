@@ -185,6 +185,7 @@ class RedtubeBot:
     def __init__(self, init_data, session_file=None):
         self.init_data = init_data
         self.session_file = session_file
+        self.ads_locked_until = 0
         self.session = requests.Session()
         self.session.headers.update({
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -332,11 +333,25 @@ class RedtubeBot:
 
     def auto_daily_ads(self):
         """Menghabiskan jatah iklan harian jika ada yang belum selesai."""
+        now_ms = int(time.time() * 1000)
+        if self.ads_locked_until and now_ms < self.ads_locked_until:
+            sisa = max(1, int((self.ads_locked_until - now_ms) / 1000))
+            menit, detik = divmod(sisa, 60)
+            log("ADS", f"Daily Ads sedang terkunci (ads_locked). Tunggu {menit}m {detik}d lagi.", Fore.YELLOW)
+            return
+
         u_res = self.post("user", {"action": "init"})
         if not u_res.get("ok"):
             return
 
         user = u_res.get("user", {})
+        server_locked_until = user.get("adsLockedUntil")
+        if server_locked_until and now_ms < server_locked_until:
+            self.ads_locked_until = server_locked_until
+            sisa = max(1, int((server_locked_until - now_ms) / 1000))
+            menit, detik = divmod(sisa, 60)
+            log("ADS", f"Daily Ads terkunci oleh server. Tunggu {menit}m {detik}d lagi.", Fore.YELLOW)
+            return
 
         for net in DAILY_AD_NETWORKS:
             ad_id = net["id"]
@@ -359,7 +374,11 @@ class RedtubeBot:
                 if not st.get("ok"):
                     err = str(st.get("error", ""))
                     log("ADS", f"[-] [{label}] adStart gagal: {err}", Fore.RED)
-                    if any(x in err for x in ["cycle_cooldown", "daily_limit", "limit", "ads_locked"]):
+                    if "ads_locked" in err:
+                        self.ads_locked_until = st.get("adsLockedUntil") or (int(time.time() * 1000) + 5 * 60 * 1000)
+                        log("ADS", "[-] Daily Ads terkunci (ads_locked). Menunda semua misi iklan.", Fore.YELLOW)
+                        return
+                    if any(x in err for x in ["cycle_cooldown", "daily_limit", "limit"]):
                         log("ADS", f"[-] [{label}] Selesai / Sedang cooldown.", Fore.YELLOW)
                         break
                     time.sleep(5)
@@ -397,7 +416,12 @@ class RedtubeBot:
                     log("ADS", f"✓ [{label}] Berhasil: +{cl.get('reward')} RDC ({watched}/{cl.get('dailyLimit', limit)}) | Saldo: {cl.get('balance', '?')} RDC", Fore.GREEN)
                     time.sleep(2)
                 else:
-                    log("ADS", f"[-] [{label}] Gagal claimAdReward: {cl.get('error') if cl else 'no response'}", Fore.RED)
+                    err_cl = str(cl.get("error", "")) if cl else "no response"
+                    log("ADS", f"[-] [{label}] Gagal claimAdReward: {err_cl}", Fore.RED)
+                    if "ads_locked" in err_cl:
+                        self.ads_locked_until = (cl.get("adsLockedUntil") if cl else None) or (int(time.time() * 1000) + 5 * 60 * 1000)
+                        log("ADS", "[-] Daily Ads terkunci (ads_locked). Menunda semua misi iklan.", Fore.YELLOW)
+                        return
                     break
 
     def play_one_game_round(self):
