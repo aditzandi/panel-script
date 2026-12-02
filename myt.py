@@ -39,6 +39,10 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(SCRIPT_DIR, "config_makeyoutask.json")
 BASE_URL = "https://makeyoutask.com"
 TASKS_URL = "https://makeyoutask.com/tasks"
+PTC_URL = "https://makeyoutask.com/ptc"
+WARYONO_APIKEY = "f7457613bf1330fe8086b923de6dbccd"
+WARYONO_IN_URL = "https://api.waryono.my.id/in.php"
+WARYONO_RES_URL = "https://api.waryono.my.id/res.php"
 
 # ================= SCREENSHOT GENERATOR ENGINE (EMBEDDED) =================
 def generate_yt_screenshot(title: str, handle: str, avatar_url: str = None) -> str:
@@ -181,12 +185,15 @@ def timer(seconds, prefix="[!] Menunggu"):
 
 def load_config():
     if not os.path.exists(CONFIG_FILE):
-        return {"cookie": ""}
+        return {"cookie": "", "yt_cookie": ""}
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            cfg = json.load(f)
+            if "yt_cookie" not in cfg:
+                cfg["yt_cookie"] = ""
+            return cfg
     except:
-        return {"cookie": ""}
+        return {"cookie": "", "yt_cookie": ""}
 
 def save_config(cfg):
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
@@ -294,6 +301,10 @@ def parse_task(html_content):
     csrf_input = form.find('input', {'name': 'csrf_token_name'})
     csrf_token = csrf_input.get('value') if csrf_input else ""
 
+    verify_input = form.find('input', {'name': 'verify'})
+    verify_mode = verify_input.get('value') if verify_input else ""
+    has_file_input = bool(form.find('input', {'type': 'file'}))
+
     card = form.find_parent('div', class_='task-container-card') or soup.find('div', class_='task-container-card')
     
     title = "YouTube Channel"
@@ -332,6 +343,8 @@ def parse_task(html_content):
         "avatar_url": avatar_url,
         "reward": reward,
         "csrf_token": csrf_token,
+        "verify_mode": verify_mode,
+        "has_file_input": has_file_input,
         "submit_url": action_url
     }
 
@@ -372,6 +385,8 @@ def run_task_once(session):
     avatar_url = task_info["avatar_url"]
     reward = task_info["reward"]
     csrf_token = task_info["csrf_token"]
+    verify_mode = task_info.get("verify_mode", "")
+    has_file_input = task_info.get("has_file_input", True)
     submit_url = task_info["submit_url"]
 
     print(f"\n{HIJAU}[+] Ditemukan Task #{task_id}!{RESET}")
@@ -379,36 +394,87 @@ def run_task_once(session):
     print(f"    Reward         : {HIJAU}+{reward}{RESET}")
     print(f"    Saldo Akun     : {PUTIH}{balance}{RESET}")
 
-    # Generate screenshot
-    print(f"{PUTIH}[1/3] Membuat bukti screenshot YouTube (Subscribed active state)...{RESET}")
-    try:
-        b64_img = generate_yt_screenshot(title, handle, avatar_url=avatar_url)
-        img_bytes = base64.b64decode(b64_img)
-        print(f"{HIJAU}[+] Screenshot proof berhasil dibuat ({round(len(img_bytes)/1024, 1)} KB){RESET}")
-    except Exception as e:
-        print(f"{MERAH}[-] Gagal generate screenshot: {e}{RESET}")
-        return {"status": "error", "wait": 10}
-
-    # Delay simulasi pengerjaan wajar
-    wait_time = 12
-    print(f"{PUTIH}[2/3] Simulasi pengerjaan task ({wait_time} detik)...{RESET}")
-    timer(wait_time, "  Mengerjakan...")
-
-    # Upload proof menggunakan CurlMime multipart
-    print(f"{PUTIH}[3/3] Mengirim bukti screenshot ke server...{RESET}")
-    mp = curl_cffi.CurlMime()
-    if csrf_token:
-        mp.addpart(name="csrf_token_name", data=csrf_token)
-    mp.addpart(name="file", content_type="image/png", filename="Screenshot_Proof.png", data=img_bytes)
-
     headers = {
         "Referer": TASKS_URL,
         "Origin": BASE_URL
     }
 
-    try:
+    if verify_mode == "yt" or not has_file_input:
+        yt_cookie = load_config().get("yt_cookie", "")
+        if yt_cookie:
+            print(f"{PUTIH}[1/3] Auto-subscribe channel {CYAN}{handle}{PUTIH} via YouTube cookie...{RESET}")
+            try:
+                import hashlib
+                yt_cookies = parse_cookies_dict(yt_cookie)
+                ys = requests.Session(impersonate="chrome124")
+                ys.cookies.update(yt_cookies)
+                h_path = handle if handle.startswith("@") else f"@{handle}"
+                ry = ys.get(f"https://www.youtube.com/{h_path}", timeout=20)
+                m_cid = re.search(r'"externalId":"(UC[^"]+)"', ry.text)
+                m_key = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', ry.text)
+                m_ver = re.search(r'"INNERTUBE_CLIENT_VERSION":"([^"]+)"', ry.text)
+                if m_cid and m_key:
+                    cid = m_cid.group(1)
+                    api_key = m_key.group(1)
+                    ver = m_ver.group(1) if m_ver else "2.20261130.09.00"
+                    sapisid = yt_cookies.get("SAPISID", "")
+                    ts = int(time.time())
+                    digest = hashlib.sha1(f"{ts} {sapisid} https://www.youtube.com".encode()).hexdigest()
+                    y_headers = {
+                        "Authorization": f"SAPISIDHASH {ts}_{digest}",
+                        "X-Origin": "https://www.youtube.com",
+                        "Origin": "https://www.youtube.com",
+                        "Referer": f"https://www.youtube.com/{h_path}",
+                        "Content-Type": "application/json"
+                    }
+                    y_body = {
+                        "context": {"client": {"clientName": "WEB", "clientVersion": ver}},
+                        "channelIds": [cid]
+                    }
+                    rsub = ys.post(f"https://www.youtube.com/youtubei/v1/subscription/subscribe?key={api_key}", json=y_body, headers=y_headers, timeout=20)
+                    if rsub.status_code == 200:
+                        print(f"{HIJAU}[+] Berhasil subscribe {h_path}!{RESET}")
+                    else:
+                        print(f"{KUNING}[!] Subscribe HTTP {rsub.status_code}{RESET}")
+                else:
+                    print(f"{KUNING}[!] Gagal ekstrak Channel ID / API Key YouTube.{RESET}")
+            except Exception as e:
+                print(f"{KUNING}[!] Error auto-subscribe: {e}{RESET}")
+
+        wait_time = 12
+        print(f"{PUTIH}[2/3] Jeda {wait_time} detik sebelum verifikasi...{RESET}")
+        timer(wait_time, "  Menunggu...")
+        print(f"{PUTIH}[3/3] Mengirim verifikasi ke server...{RESET}")
+        post_data = {"csrf_token_name": csrf_token}
+        if verify_mode:
+            post_data["verify"] = verify_mode
+        res = session.post(submit_url, data=post_data, headers=headers, timeout=45)
+    else:
+        # Generate screenshot
+        print(f"{PUTIH}[1/3] Membuat bukti screenshot YouTube (Subscribed active state)...{RESET}")
+        try:
+            b64_img = generate_yt_screenshot(title, handle, avatar_url=avatar_url)
+            img_bytes = base64.b64decode(b64_img)
+            print(f"{HIJAU}[+] Screenshot proof berhasil dibuat ({round(len(img_bytes)/1024, 1)} KB){RESET}")
+        except Exception as e:
+            print(f"{MERAH}[-] Gagal generate screenshot: {e}{RESET}")
+            return {"status": "error", "wait": 10}
+
+        # Delay simulasi pengerjaan wajar
+        wait_time = 12
+        print(f"{PUTIH}[2/3] Simulasi pengerjaan task ({wait_time} detik)...{RESET}")
+        timer(wait_time, "  Mengerjakan...")
+
+        # Upload proof menggunakan CurlMime multipart
+        print(f"{PUTIH}[3/3] Mengirim bukti screenshot ke server...{RESET}")
+        mp = curl_cffi.CurlMime()
+        if csrf_token:
+            mp.addpart(name="csrf_token_name", data=csrf_token)
+        mp.addpart(name="file", content_type="image/png", filename="Screenshot_Proof.png", data=img_bytes)
         res = session.post(submit_url, multipart=mp, headers=headers, timeout=45)
         mp.close()
+
+    try:
         res_text = res.text
 
         # --- Deteksi hasil submit secara presisi ---
@@ -510,8 +576,9 @@ def login_cookie_menu():
         print(f"{PUTIH}Cookie saat ini : {MERAH}(Belum ada cookie tersimpan){RESET}")
     
     print(f"\n{PUTIH}Pilihan:{RESET}")
-    print(" [1] Masukkan / Paste Cookie baru secara manual")
+    print(" [1] Masukkan / Paste Cookie MakeYouTask")
     print(" [2] Ambil otomatis dari browser Chrome aktif (Opsional)")
+    print(" [3] Masukkan / Paste Cookie YouTube (untuk Auto-Subscribe)")
     print(" [0] Kembali ke menu utama")
     print(f"{CYAN}=============================================={RESET}")
     choice = input(f"{KUNING}Pilih > {RESET}").strip()
@@ -555,6 +622,14 @@ def login_cookie_menu():
         except Exception as e:
             print(f"{MERAH}[-] Gagal sinkronisasi dari Chrome: {e}{RESET}")
             time.sleep(2)
+    elif choice == '3':
+        print(f"\n{PUTIH}Paste cookie YouTube Anda di bawah ini (harus ada SAPISID & SID):{RESET}")
+        new_yt = input(f"{KUNING}YT Cookie > {RESET}").strip()
+        if new_yt:
+            cfg["yt_cookie"] = new_yt
+            save_config(cfg)
+            print(f"\n{HIJAU}[✓] Cookie YouTube berhasil disimpan!{RESET}")
+            time.sleep(1.5)
 
 def start_luckywheel_bot():
     cfg = load_config()
@@ -663,16 +738,177 @@ def start_luckywheel_bot():
 
     input(f"\n{PUTIH}Tekan Enter untuk kembali ke menu...{RESET}")
 
+def solve_turnstile(apikey: str, domain: str, sitekey: str):
+    """Solve Cloudflare Turnstile via api.waryono.my.id"""
+    body = {
+        "apikey": apikey,
+        "methods": "turnstile",
+        "domain": domain,
+        "sitekey": sitekey,
+        "json": 1
+    }
+    try:
+        r = requests.post(WARYONO_IN_URL, json=body, headers={"Content-Type": "application/json"}, timeout=30)
+        if "ERROR_" in r.text:
+            print(f"{MERAH}[CAPTCHA] Error in.php: {r.text.strip()}{RESET}")
+            return None
+        j = r.json()
+        if j.get("status") != 1 or not j.get("request"):
+            print(f"{MERAH}[CAPTCHA] Respon in.php invalid: {r.text[:100]}{RESET}")
+            return None
+        task_id = j["request"]
+    except Exception as e:
+        print(f"{MERAH}[CAPTCHA] Gagal kirim ke in.php: {e}{RESET}")
+        return None
+
+    while True:
+        timer(3, "  Solving Turnstile")
+        try:
+            url = f"{WARYONO_RES_URL}?apikey={apikey}&id={task_id}&action=get&json=1"
+            res = requests.get(url, timeout=30)
+            rj = res.json()
+            if rj.get("request") == "CAPCHA_NOT_READY":
+                continue
+            if "ERROR_" in res.text:
+                print(f"{MERAH}[CAPTCHA] Error res.php: {res.text.strip()}{RESET}")
+                return None
+            if rj.get("status") == 1 and rj.get("request"):
+                return rj["request"]
+        except Exception:
+            time.sleep(2)
+
+def start_ptc_bot():
+    cfg = load_config()
+    cookie_str = cfg.get("cookie", "")
+    if not cookie_str:
+        print(f"{MERAH}[!] Cookie belum diatur! Silakan pilih menu [1] Login Cookie terlebih dahulu.{RESET}")
+        input(f"{PUTIH}Tekan Enter untuk kembali...{RESET}")
+        return
+
+    session = get_session()
+    print(f"{CYAN}[*] Menghubungkan ke halaman PTC makeyoutask.com...{RESET}")
+    try:
+        r = session.get(PTC_URL, timeout=30)
+    except Exception as e:
+        print(f"{MERAH}[ERROR] Gagal koneksi: {e}{RESET}")
+        input(f"{PUTIH}Tekan Enter untuk kembali...{RESET}")
+        return
+
+    if "Logout" not in r.text:
+        print(f"{MERAH}[!] Cookie tidak valid atau sudah kedaluwarsa! Silakan perbarui di menu [1].{RESET}")
+        input(f"{PUTIH}Tekan Enter untuk kembali...{RESET}")
+        return
+
+    soup = BeautifulSoup(r.text, 'html.parser')
+    cards = soup.find_all('div', class_='video-card-modern')
+    if not cards:
+        print(f"{KUNING}[INFO] Tidak ada iklan PTC yang tersedia saat ini.{RESET}")
+        input(f"\n{PUTIH}Tekan Enter untuk kembali ke menu...{RESET}")
+        return
+
+    print(f"{HIJAU}[✓] Ditemukan {len(cards)} iklan PTC!{RESET}")
+    print(f"{CYAN}==============================================")
+    print(f"{HIJAU}      BOT PTC RUNNING...")
+    print(f"{PUTIH}      (Tekan Ctrl+C untuk berhenti)")
+    print(f"{CYAN}=============================================={RESET}\n")
+
+    claimed = 0
+    try:
+        for idx, card in enumerate(cards, 1):
+            a_tag = card.find('a', href=True)
+            if not a_tag:
+                continue
+            view_url = a_tag['href']
+            print(f"{PUTIH}[{idx}/{len(cards)}] Membuka PTC: {CYAN}{view_url[:70]}...{RESET}")
+
+            try:
+                rv = session.get(view_url, headers={"Referer": PTC_URL}, timeout=30)
+            except Exception as e:
+                print(f"{MERAH}[-] Gagal membuka PTC: {e}{RESET}")
+                continue
+
+            vsoup = BeautifulSoup(rv.text, 'html.parser')
+            form = vsoup.find('form', id='ptcClaimForm')
+            if not form:
+                print(f"{KUNING}[!] Form klaim tidak ditemukan, skip.{RESET}")
+                continue
+
+            action_url = form.get('action')
+            m_dom = re.match(r'(https?://[^/]+)', rv.url)
+            domain = m_dom.group(1) if m_dom else "https://turkblog.online"
+
+            m_cd = re.search(r'countdownTime\s*=\s*(\d+)', rv.text)
+            wait_sec = int(m_cd.group(1)) if m_cd else 5
+
+            m_sk = re.search(r'data-sitekey=["\']([^"\']+)["\']', rv.text)
+            sitekey = m_sk.group(1) if m_sk else ""
+
+            csrf_inp = form.find('input', {'name': 'csrf_token_name'})
+            csrf_val = csrf_inp.get('value', '') if csrf_inp else ''
+
+            # Tunggu countdown
+            timer(wait_sec, "  Menonton PTC")
+
+            # Solve Turnstile jika ada sitekey
+            if not sitekey:
+                print(f"{KUNING}[!] Sitekey tidak ditemukan, skip.{RESET}")
+                continue
+
+            print(f"{PUTIH}[*] Solving Turnstile ({sitekey})...{RESET}")
+            token = solve_turnstile(WARYONO_APIKEY, domain, sitekey)
+            if not token:
+                print(f"{MERAH}[-] Gagal solve captcha, skip.{RESET}")
+                continue
+
+            payload = {
+                "captcha": "turnstile",
+                "cf-turnstile-response": token,
+                "csrf_token_name": csrf_val
+            }
+
+            # Submit klaim
+            post_headers = {
+                "Referer": rv.url,
+                "Origin": domain,
+                "Content-Type": "application/x-www-form-urlencoded"
+            }
+            try:
+                res = session.post(action_url, data=payload, headers=post_headers, timeout=30)
+                if res.status_code == 404 and "turkblog.online" in action_url:
+                    fallback_url = action_url.replace(domain, BASE_URL)
+                    post_headers["Origin"] = BASE_URL
+                    res = session.post(fallback_url, data=payload, headers=post_headers, timeout=30)
+
+                m_html = re.search(r"html:\s*'([^']+)'", res.text)
+                m_swal = re.search(r"Swal\.fire\('[^']+',\s*'([^']+)',\s*'success'\)", res.text, re.S)
+                if m_html or m_swal or "has been added" in res.text.lower() or "credited" in res.text.lower():
+                    claimed += 1
+                    msg_raw = m_html.group(1) if m_html else (m_swal.group(1) if m_swal else "Berhasil diklaim")
+                    msg_clean = re.sub(r'<[^>]+>', ' ', msg_raw).strip()
+                    print(f"{HIJAU}[SUCCESS] PTC #{idx}: {msg_clean[:80]} (Total: {claimed}){RESET}\n")
+                else:
+                    print(f"{KUNING}[INFO] PTC #{idx} selesai dikirim (HTTP {res.status_code}).{RESET}\n")
+            except Exception as e:
+                print(f"{MERAH}[-] Error submit PTC: {e}{RESET}\n")
+
+            time.sleep(2)
+    except KeyboardInterrupt:
+        print(f"\n{KUNING}[*] Bot PTC dihentikan oleh pengguna.{RESET}")
+
+    print(f"{HIJAU}[✓] Selesai! Total PTC diklaim: {claimed}{RESET}")
+    input(f"\n{PUTIH}Tekan Enter untuk kembali ke menu...{RESET}")
+
 def main():
     while True:
         clear_screen()
         print(f"{CYAN}==============================================")
         print(f"{PUTIH}      MAKEYOUTASK BOT (STANDALONE EDITION)   ")
-        print(f"{HIJAU}      YouTube Generator & Lucky Wheel Spin   ")
+        print(f"{HIJAU}      YouTube, Lucky Wheel Spin & PTC Bot    ")
         print(f"{CYAN}=============================================={RESET}")
         print(" [1] Login Cookie")
         print(" [2] Start Bot YouTube")
         print(" [3] Start Bot Spin (Lucky Wheel)")
+        print(" [4] Start Bot PTC")
         print(" [0] Exit")
         print(f"{CYAN}=============================================={RESET}")
         opt = input(f"{KUNING}Pilih > {RESET}").strip()
@@ -685,6 +921,9 @@ def main():
         elif opt == '3':
             clear_screen()
             start_luckywheel_bot()
+        elif opt == '4':
+            clear_screen()
+            start_ptc_bot()
         elif opt == '0':
             print(f"\n{PUTIH}Sampai jumpa!{RESET}")
             sys.exit(0)
