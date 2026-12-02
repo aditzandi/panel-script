@@ -47,6 +47,7 @@ CONFIG = {
             "name": "APLIKASI TELEGRAM",
             "items": [
                 {"label": "PlayNXC", "file": "playnxc.py"},
+                {"label": "bear", "file": "bear.py"},
                 {"label": "FoodEmpire", "file": "FoodEmpire.py"},
                 {"label": "LTCminer", "file": "LTCminer.py"},
                 {"label": "notbux_multi", "file": "notbux_multi.py"},
