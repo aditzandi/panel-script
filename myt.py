@@ -159,27 +159,24 @@ def clear_screen():
     os.system('cls' if os.name == 'nt' else 'clear')
 
 def timer(seconds, prefix="[!] Menunggu"):
-    wait_time = int(seconds)
+    end_time = time.time() + max(0, int(seconds))
     frames = ['⣾', '⣽', '⣻', '⢿', '⡿', '⣟', '⣯', '⣷']
     frame_count = len(frames)
     current_frame = 0
-    frame_delay = 0.1
 
-    while wait_time > 0:
-        start_time = time.time()
-        while (time.time() - start_time) < 1:
-            hours = wait_time // 3600
-            minutes = (wait_time % 3600) // 60
-            secs = wait_time % 60
-            formatted = f"{hours:02d}:{minutes:02d}:{secs:02d}"
-            spinner = frames[current_frame]
-            sys.stdout.write(f"\r{PUTIH}{prefix}{HIJAU} {formatted} {PUTIH}{spinner}")
-            sys.stdout.flush()
-            time.sleep(frame_delay)
-            current_frame = (current_frame + 1) % frame_count
-            if (time.time() - start_time) >= 1:
-                break
-        wait_time -= 1
+    while True:
+        remaining = int(round(end_time - time.time()))
+        if remaining <= 0:
+            break
+        hours = remaining // 3600
+        minutes = (remaining % 3600) // 60
+        secs = remaining % 60
+        formatted = f"{hours:02d}:{minutes:02d}:{secs:02d}"
+        spinner = frames[current_frame]
+        sys.stdout.write(f"\r{PUTIH}{prefix}{HIJAU} {formatted} {PUTIH}{spinner}")
+        sys.stdout.flush()
+        time.sleep(0.1)
+        current_frame = (current_frame + 1) % frame_count
     sys.stdout.write("\r" + " " * 65 + "\r")
     sys.stdout.flush()
 
@@ -369,8 +366,7 @@ def run_task_once(session):
         secs = cd_sec % 60
         print(f"{PUTIH}[INFO] Akun: {CYAN}{username}{PUTIH} | Saldo: {HIJAU}{balance}{RESET}")
         print(f"{KUNING}[COOLDOWN SERVER] Menunggu {mins:02d}:{secs:02d} sesuai timer resmi server makeyoutask...{RESET}")
-        # Tambahkan 2 detik buffer agar halaman pasti sudah refresh di server
-        return {"status": "cooldown", "wait": cd_sec + 2}
+        return {"status": "cooldown", "wait": cd_sec}
 
     # 2. Kasus Tidak Ada Task
     if status in ["no_task", "no_form"]:
@@ -510,7 +506,7 @@ def run_task_once(session):
             if new_task.get("status") == "cooldown":
                 cd = new_task.get("cooldown_sec", 600)
                 print(f"{KUNING}[COOLDOWN] Server jeda {cd}s sebelum task berikutnya.{RESET}")
-                return {"status": "cooldown", "wait": cd + 2}
+                return {"status": "cooldown", "wait": cd}
             return {"status": "success", "wait": 10}
 
         # Jika tidak ada alert apapun (pending review / status tidak jelas)
