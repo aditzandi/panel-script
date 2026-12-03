@@ -210,36 +210,62 @@ class BearFarmHTTP:
                 log(f"[DAILY] Belum tersedia ({e})")
             return False
 
+    def _claim_mining(self) -> bool:
+        try:
+            res = self.call_fn(FN_CLAIM_MINING, {
+                "token": self.token,
+                "idempotencyKey": str(uuid.uuid4()),
+            })
+            log(f"[MINING] ✓ Panen berhasil! +{res.get('awarded', '?')} BFT | Balance: {res.get('balance', '?')} BFT")
+            return True
+        except Exception as e:
+            log(f"[MINING] Gagal claim: {e}")
+            return False
+
+    def _start_mining(self) -> tuple[bool, str]:
+        try:
+            res = self.call_fn(FN_START_MINING, {"token": self.token})
+            new_ends = res.get("endsAt", 0)
+            sisa_m = max(0, int((new_ends - int(time.time() * 1000)) / 60000))
+            log(f"[MINING] ✓ Mining dimulai! (Selesai dalam ~{sisa_m} menit)")
+            return True, ""
+        except Exception as e:
+            err = str(e)
+            if "active" in err.lower() or "running" in err.lower():
+                log("[MINING] Sedang berjalan.")
+            else:
+                log(f"[MINING] Info start: {e}")
+            return False, err
+
     def handle_mining(self, boot: dict) -> bool:
         changed = False
         mining = boot.get("mining") or {}
         ends_at = mining.get("endsAt") or 0
         now_ms = int(time.time() * 1000)
 
-        if ends_at and now_ms >= ends_at:
-            try:
-                res = self.call_fn(FN_CLAIM_MINING, {
-                    "token": self.token,
-                    "idempotencyKey": str(uuid.uuid4()),
-                })
-                log(f"[MINING] ✓ Panen berhasil! +{res.get('awarded', '?')} BFT | Balance: {res.get('balance', '?')} BFT")
+        accrued = mining.get("accrued") or mining.get("amount") or mining.get("current") or 0
+        capacity = mining.get("capacity") or mining.get("max") or 100
+        status = str(mining.get("status") or "").lower()
+        is_ready = (
+            (ends_at and now_ms >= ends_at)
+            or bool(mining.get("claimable") or mining.get("canClaim") or mining.get("isFull"))
+            or (accrued >= capacity)
+            or status in ("full", "completed", "claimable", "ready")
+        )
+
+        if is_ready:
+            if self._claim_mining():
                 changed = True
                 ends_at = 0
-            except Exception as e:
-                log(f"[MINING] Gagal claim: {e}")
 
-        if not ends_at or now_ms >= ends_at:
-            try:
-                res = self.call_fn(FN_START_MINING, {"token": self.token})
-                new_ends = res.get("endsAt", 0)
-                sisa_m = max(0, int((new_ends - int(time.time() * 1000)) / 60000))
-                log(f"[MINING] ✓ Mining dimulai! (Selesai dalam ~{sisa_m} menit)")
+        if not ends_at or is_ready:
+            started, err = self._start_mining()
+            if started:
                 changed = True
-            except Exception as e:
-                if "active" in str(e).lower() or "running" in str(e).lower():
-                    log("[MINING] Sedang berjalan.")
-                else:
-                    log(f"[MINING] Info start: {e}")
+            elif ("claim" in err.lower() or "full" in err.lower()) and self._claim_mining():
+                changed = True
+                if self._start_mining()[0]:
+                    changed = True
         else:
             sisa_s = max(0, int((ends_at - now_ms) / 1000))
             jam, rem = divmod(sisa_s, 3600)
