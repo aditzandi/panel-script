@@ -239,9 +239,9 @@ class BearFarmHTTP:
 
     def handle_mining(self, boot: dict) -> bool:
         changed = False
-        mining = boot.get("mining") or {}
+        mining = boot.get("mining") or (boot.get("user") or {}).get("mining") or {}
         ends_at = mining.get("endsAt") or 0
-        now_ms = int(time.time() * 1000)
+        now_ms = boot.get("serverTime") or int(time.time() * 1000)
 
         accrued = mining.get("accrued") or mining.get("amount") or mining.get("current") or 0
         capacity = mining.get("capacity") or mining.get("max") or 100
@@ -250,7 +250,9 @@ class BearFarmHTTP:
             (ends_at and now_ms >= ends_at)
             or bool(mining.get("claimable") or mining.get("canClaim") or mining.get("isFull"))
             or (accrued >= capacity)
-            or status in ("full", "completed", "claimable", "ready")
+            or status in ("full", "completed", "complete", "claimable", "ready", "ready_to_claim", "done", "finished")
+            or ("claim" in status)
+            or ("ready" in status)
         )
 
         if is_ready:
@@ -262,15 +264,16 @@ class BearFarmHTTP:
             started, err = self._start_mining()
             if started:
                 changed = True
-            elif ("claim" in err.lower() or "full" in err.lower()) and self._claim_mining():
-                changed = True
-                if self._start_mining()[0]:
+            elif "active" not in err.lower() and "running" not in err.lower():
+                if self._claim_mining():
                     changed = True
+                    if self._start_mining()[0]:
+                        changed = True
         else:
             sisa_s = max(0, int((ends_at - now_ms) / 1000))
             jam, rem = divmod(sisa_s, 3600)
             menit, detik = divmod(rem, 60)
-            log(f"[MINING] Sedang berjalan — sisa {jam}j {menit}m {detik}d")
+            log(f"[MINING] Sedang berjalan — sisa {jam}j {menit}m {detik}d (status={status or '-'}, accrued={accrued})")
 
         return changed
 
