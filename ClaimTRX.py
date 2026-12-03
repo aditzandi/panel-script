@@ -476,13 +476,16 @@ def yt_like_video(video_id, cookie_str):
         "Cookie": cookie_str,
         "Authorization": yt_sapisid_auth(cookie_str),
         "Origin": "https://www.youtube.com",
-        "Referer": "https://www.youtube.com/",
+        "Referer": f"https://www.youtube.com/watch?v={video_id}",
         "Content-Type": "application/json",
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-        "X-Origin": "https://www.youtube.com"
+        "X-Origin": "https://www.youtube.com",
+        "X-Goog-AuthUser": "0"
     }
     ctx = {"client": {"clientName": "WEB", "clientVersion": "2.20240101.00.00"}}
     r = requests.post("https://www.youtube.com/youtubei/v1/like/like", json={"context": ctx, "target": {"videoId": video_id}}, headers=hd, timeout=20)
+    if r.status_code != 200:
+        print(f"{KUNING}[YT-API] Like HTTP {r.status_code}: {r.text[:100]}{RESET}")
     return r.status_code == 200
 
 def yt_subscribe_channel(channel_id, cookie_str):
@@ -493,10 +496,13 @@ def yt_subscribe_channel(channel_id, cookie_str):
         "Referer": "https://www.youtube.com/",
         "Content-Type": "application/json",
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-        "X-Origin": "https://www.youtube.com"
+        "X-Origin": "https://www.youtube.com",
+        "X-Goog-AuthUser": "0"
     }
     ctx = {"client": {"clientName": "WEB", "clientVersion": "2.20240101.00.00"}}
     r = requests.post("https://www.youtube.com/youtubei/v1/subscription/subscribe", json={"context": ctx, "channelIds": [channel_id]}, headers=hd, timeout=20)
+    if r.status_code != 200:
+        print(f"{KUNING}[YT-API] Sub HTTP {r.status_code}: {r.text[:100]}{RESET}")
     return r.status_code == 200
 
 def run_aviso_tasks(yt_cookie=""):
