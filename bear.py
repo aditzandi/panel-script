@@ -27,60 +27,9 @@ SESSION_PATH = str(BASE_DIR / "bear_farm")
 CONFIG_PATH = BASE_DIR / "telethon_config.json"
 
 
-# ---------------------------------------------------------------------------
-# Logger
-# ---------------------------------------------------------------------------
-# Format:  14:32:05 │ DAILY   │ ✔ Reward berhasil diklaim
-#          waktu      kategori   status + pesan
-
-if os.name == "nt":
-    os.system("")  # aktifkan ANSI color di terminal Windows
-try:
-    sys.stdout.reconfigure(encoding="utf-8")  # supaya simbol tampil benar
-except Exception:
-    pass
-
-USE_COLOR = sys.stdout.isatty()
-RESET = "\033[0m"
-DIM = "\033[90m"
-BOLD = "\033[1m"
-
-LEVELS = {
-    "info": ("•", "\033[36m"),   # cyan
-    "ok": ("✔", "\033[32m"),     # hijau
-    "warn": ("!", "\033[33m"),   # kuning
-    "error": ("✖", "\033[31m"),  # merah
-    "wait": ("…", "\033[90m"),   # abu-abu
-}
-WIDTH = 60
-
-
-def _paint(text: str, color: str) -> str:
-    return f"{color}{text}{RESET}" if USE_COLOR else text
-
-
-def log(msg: str, level: str = "info", tag: str = "BOT") -> None:
+def log(msg: str) -> None:
     now = datetime.now().strftime("%H:%M:%S")
-    symbol, color = LEVELS.get(level, LEVELS["info"])
-    prefix = _paint(f"{now} │ {tag:<7} │", DIM)
-    print(f"{prefix} {_paint(symbol, color)} {msg}", flush=True)
-
-
-def section(title: str) -> None:
-    """Print a header line to separate big blocks of output."""
-    print(flush=True)
-    print(_paint("═" * WIDTH, DIM), flush=True)
-    print(_paint(f"  {title}", BOLD), flush=True)
-    print(_paint("═" * WIDTH, DIM), flush=True)
-
-
-def summary(title: str, rows: list[tuple[str, str]]) -> None:
-    """Print a compact key/value summary block."""
-    print(_paint("─" * WIDTH, DIM), flush=True)
-    print(_paint(f"  {title}", BOLD), flush=True)
-    for key, value in rows:
-        print(f"    {key:<14}: {value}", flush=True)
-    print(_paint("─" * WIDTH, DIM), flush=True)
+    print(f"[{now}] {msg}", flush=True)
 
 
 DEFAULT_API_ID = 2040
@@ -111,7 +60,7 @@ async def telethon_login_and_get_webview() -> str:
             await client.sign_in(password=pw)
 
     me = await client.get_me()
-    log(f"Login berhasil sebagai {me.first_name} (@{me.username or me.id})", "ok", "LOGIN")
+    log(f"Login Telethon berhasil sebagai: {me.first_name} (@{me.username or me.id})")
 
     res = await client(
         RequestWebViewRequest(
@@ -187,13 +136,13 @@ def claim_daily_reward(page: Page, frame) -> bool:
     btn = frame.locator('button:has-text("Claim day")').first
     if btn.count() > 0 and btn.is_visible() and btn.is_enabled():
         label = btn.inner_text().strip()
-        log(f"Tersedia: '{label}' -> mengklaim...", "info", "DAILY")
+        log(f"Daily Reward tersedia: '{label}' -> Mengklaim...")
         btn.click()
         page.wait_for_timeout(2000)
         dismiss_modals(page, frame)
-        log("Reward berhasil diklaim", "ok", "DAILY")
+        log("Daily Reward berhasil diklaim!")
         return True
-    log("Belum tersedia / sudah diklaim hari ini", "wait", "DAILY")
+    log("Daily Reward: belum tersedia / sudah diklaim hari ini.")
     return False
 
 
@@ -208,23 +157,23 @@ def handle_mining(page: Page, frame) -> bool:
     ).first
     if claim_btn.count() > 0 and claim_btn.is_visible() and claim_btn.is_enabled():
         label = claim_btn.inner_text().strip()
-        log(f"Mining selesai, menekan '{label}'...", "info", "MINING")
+        log(f"Mining selesai! Menekan '{label}'...")
         claim_btn.click()
         page.wait_for_timeout(2500)
         dismiss_modals(page, frame)
-        log("Hasil mining berhasil diklaim", "ok", "MINING")
+        log("Mining berhasil diklaim!")
         changed = True
 
     start_btn = frame.locator('button:has-text("Start mining")').first
     if start_btn.count() > 0 and start_btn.is_visible() and start_btn.is_enabled():
-        log("Memulai siklus mining baru...", "info", "MINING")
+        log("Memulai siklus mining baru...")
         start_btn.click()
         page.wait_for_timeout(2500)
         dismiss_modals(page, frame)
-        log("Mining dimulai", "ok", "MINING")
+        log("Mining dimulai!")
         changed = True
     else:
-        log("Mining sedang berjalan (belum waktunya claim)", "wait", "MINING")
+        log("Mining sedang berjalan (belum waktunya claim).")
 
     return changed
 
@@ -233,7 +182,6 @@ def handle_tasks(page: Page, frame, context) -> int:
     """Start, verify, and claim all available tasks in Main & Partner tabs."""
     navigate_tab(page, frame, "/tasks")
     claimed_count = 0
-    started_count = 0
 
     for tab_name in ["Main"]:
         dismiss_modals(page, frame)
@@ -248,8 +196,7 @@ def handle_tasks(page: Page, frame, context) -> int:
             if start_btn.count() == 0 or not start_btn.is_visible() or not start_btn.is_enabled():
                 break
             pages_before = len(context.pages)
-            started_count += 1
-            log(f"[{tab_name}] Start task #{started_count}", "info", "TASKS")
+            log(f"[{tab_name}] Menjalankan task 'Start'...")
             start_btn.click()
             page.wait_for_timeout(2000)
             if len(context.pages) > pages_before:
@@ -267,16 +214,13 @@ def handle_tasks(page: Page, frame, context) -> int:
                 btn = frame.locator(f'button:has-text("{action_text}")').first
                 if btn.count() == 0 or not btn.is_visible() or not btn.is_enabled():
                     break
-                claimed_count += 1
-                log(f"[{tab_name}] {action_text} (aksi #{claimed_count})", "info", "TASKS")
+                log(f"[{tab_name}] Menekan '{action_text}'...")
                 btn.click()
                 page.wait_for_timeout(2000)
                 dismiss_modals(page, frame)
+                claimed_count += 1
 
-    if claimed_count or started_count:
-        log(f"Selesai: {started_count} task dimulai, {claimed_count} verify/claim", "ok", "TASKS")
-    else:
-        log("Tidak ada task yang bisa diproses", "wait", "TASKS")
+    log(f"Tasks selesai dicek. Total claim/verify: {claimed_count}")
     return claimed_count
 
 
@@ -287,8 +231,7 @@ def handle_watch_ads(page: Page, frame, max_ads: int = 50) -> int:
         frame.locator('button:has-text("Watch")').first.wait_for(state="visible", timeout=10000)
     except PlaywrightTimeoutError:
         body_preview = frame.locator("body").inner_text()[:300].replace("\n", " | ")
-        log("Tidak ada tombol 'Watch' yang muncul", "wait", "ADS")
-        log(f"Isi halaman: {body_preview}", "wait", "ADS")
+        log(f"Watch & Earn: tidak ada tombol 'Watch ad' yang muncul. Isi halaman: {body_preview}")
         return 0
     watched = 0
     card_idx = 0
@@ -303,22 +246,18 @@ def handle_watch_ads(page: Page, frame, max_ads: int = 50) -> int:
         if not btn.is_visible():
             card_idx += 1
             continue
-        log(f"Menonton iklan #{watched + 1} (kartu {card_idx + 1}/{total})...", "info", "ADS")
+        log(f"Menonton iklan (kartu #{card_idx + 1}, total iklan #{watched + 1})...")
         btn.click()
         page.wait_for_timeout(18000)
         if frame.locator('text="No ad right now"').count() > 0:
-            log(f"Kartu {card_idx + 1} kosong ('No ad right now'), lanjut ke kartu berikutnya", "warn", "ADS")
+            log(f"Kartu #{card_idx + 1} kosong ('No ad right now'), lanjut ke kartu berikutnya...")
             dismiss_modals(page, frame)
             card_idx += 1
             continue
         dismiss_modals(page, frame)
         watched += 1
-        log(f"Iklan #{watched} selesai", "ok", "ADS")
 
-    if watched:
-        log(f"Selesai: {watched} iklan ditonton", "ok", "ADS")
-    else:
-        log("Tidak ada iklan yang ditonton", "wait", "ADS")
+    log(f"Watch & Earn selesai. Iklan ditonton: {watched}")
     return watched
 
 
@@ -326,25 +265,14 @@ def run_until_done(page: Page, frame, context, skip_browser_ads: bool = False) -
     """Run all claims repeatedly until nothing is left for today."""
     pass_num = 1
     while True:
-        section(f"PASS #{pass_num}  |  Balance: {get_balance(frame)}")
+        log(f"=== Pass #{pass_num} | Balance: {get_balance(frame)} ===")
         daily = claim_daily_reward(page, frame)
         mining = handle_mining(page, frame)
         tasks = handle_tasks(page, frame, context)
         ads = 0 if skip_browser_ads else handle_watch_ads(page, frame)
 
-        summary(
-            f"Ringkasan Pass #{pass_num}",
-            [
-                ("Daily reward", "✔ diklaim" if daily else "- tidak ada"),
-                ("Mining", "✔ ada aksi" if mining else "- berjalan"),
-                ("Tasks", f"{tasks} aksi" if tasks else "- tidak ada"),
-                ("Iklan", f"{ads} ditonton" if ads else "- tidak ada"),
-                ("Balance", get_balance(frame)),
-            ],
-        )
-
         if not daily and not mining and tasks == 0 and ads == 0:
-            log("Semua task, daily reward, dan iklan hari ini TUNTAS. Tidak ada yang tersisa sampai reset besok.", "ok", "DONE")
+            log("Semua task, daily reward, dan iklan hari ini sudah TUNTAS! Tidak ada yang tersisa sampai reset besok.")
             break
         pass_num += 1
         page.wait_for_timeout(2000)
@@ -407,22 +335,17 @@ def watch_ads_http(webview_url: str, max_ads: int = 5) -> int:
                 if "reward" in track_map:
                     requests.get(track_map["reward"], headers=headers, timeout=10)
                 watched += 1
-                log(f"Block {block_id}: iklan #{watched} selesai ditonton", "ok", "ADS-HTTP")
+                log(f"[HTTP Adsgram block {block_id}] Iklan #{watched} selesai ditonton.")
             except Exception as e:
-                log(f"Error: {e}", "error", "ADS-HTTP")
+                log(f"[HTTP Adsgram] Error: {e}")
                 break
     return watched
-
-
-def wait_next_cycle(interval_sec: int) -> None:
-    log(f"Menunggu {interval_sec} detik untuk siklus berikutnya...", "wait", "SYSTEM")
-    time.sleep(interval_sec)
 
 
 def run_telethon_mode(once: bool = False, interval_sec: int = 300) -> None:
     """Login Telethon, open WebView headlessly, and run bot."""
     webview_url = asyncio.run(telethon_login_and_get_webview())
-    log("Menjalankan Bear Farm di background (headless)...", "info", "SYSTEM")
+    log("Menjalankan Bear Farm di background (headless)...")
     with sync_playwright() as p:
         profile_dir = str(BASE_DIR / "chrome_profile")
         context = p.chromium.launch_persistent_context(
@@ -449,15 +372,16 @@ def run_telethon_mode(once: bool = False, interval_sec: int = 300) -> None:
             try:
                 run_until_done(page, page, context, skip_browser_ads=False)
                 navigate_tab(page, page, "/")
-                log(f"Balance akhir: {get_balance(page)}", "ok", "SYSTEM")
+                log(f"Balance akhir: {get_balance(page)}")
             except PlaywrightTimeoutError as e:
-                log(f"Timeout: {e}", "error", "SYSTEM")
+                log(f"Timeout: {e}")
             except Exception as e:
-                log(f"Error: {e}", "error", "SYSTEM")
+                log(f"Error: {e}")
 
             if once:
                 break
-            wait_next_cycle(interval_sec)
+            log(f"Menunggu {interval_sec} detik untuk cek siklus mining / reset berikutnya...")
+            time.sleep(interval_sec)
 
         try:
             context.close()
@@ -472,15 +396,16 @@ def run_cdp_mode(once: bool = False, interval_sec: int = 300) -> None:
             try:
                 page, frame = find_bear_farm_frame(p)
                 run_until_done(page, frame, page.context)
-                log(f"Balance akhir: {get_balance(frame)}", "ok", "SYSTEM")
+                log(f"Balance akhir: {get_balance(frame)}")
             except PlaywrightTimeoutError as e:
-                log(f"Timeout: {e}", "error", "SYSTEM")
+                log(f"Timeout: {e}")
             except Exception as e:
-                log(f"Error: {e}", "error", "SYSTEM")
+                log(f"Error: {e}")
 
             if once:
                 break
-            wait_next_cycle(interval_sec)
+            log(f"Menunggu {interval_sec} detik untuk cek siklus mining / reset berikutnya...")
+            time.sleep(interval_sec)
 
 
 def main() -> None:
@@ -504,7 +429,7 @@ def main() -> None:
         else:
             run_cdp_mode(once=args.once, interval_sec=args.interval)
     except KeyboardInterrupt:
-        log("Bot dihentikan oleh user.", "warn", "SYSTEM")
+        log("Bot dihentikan oleh user.")
         sys.exit(0)
 
 
