@@ -51,7 +51,7 @@ CONFIG = {
                 {"label": "FoodEmpire", "file": "FoodEmpire.py"},
                 {"label": "LTCminer", "file": "LTCminer.py"},
                 {"label": "notbux_multi", "file": "notbux_multi.py"},
-                {"label": "diaton_multi", "file": "diaton_multi.py"},
+                {"label": "CerryPlay", "file": "CerryPlay.py"},
                 {"label": "gramedge_multi", "file": "gramedge_multi.py"},
                 {"label": "CoinFree", "file": "CoinFree.py"},
                 {"label": "Nocid", "file": "Nocid.py"},
