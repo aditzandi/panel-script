@@ -4,6 +4,7 @@ import time
 import json
 import re
 import base64
+import hashlib
 import io
 import requests
 from PIL import Image, ImageDraw, ImageFont
@@ -150,7 +151,8 @@ def load_config():
         cfg = {
             "apikey": DEFAULT_APIKEY,
             "email": DEFAULT_EMAIL,
-            "password": DEFAULT_PASSWORD
+            "password": DEFAULT_PASSWORD,
+            "yt_cookie": ""
         }
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=4)
@@ -161,12 +163,14 @@ def load_config():
             if not cfg.get("apikey"): cfg["apikey"] = DEFAULT_APIKEY
             if not cfg.get("email"): cfg["email"] = DEFAULT_EMAIL
             if not cfg.get("password"): cfg["password"] = DEFAULT_PASSWORD
+            if "yt_cookie" not in cfg: cfg["yt_cookie"] = ""
             return cfg
     except:
         return {
             "apikey": DEFAULT_APIKEY,
             "email": DEFAULT_EMAIL,
-            "password": DEFAULT_PASSWORD
+            "password": DEFAULT_PASSWORD,
+            "yt_cookie": ""
         }
 
 def save_config(cfg):
@@ -455,8 +459,47 @@ def run_ptc_once(apikey):
         time.sleep(2)
     return claimed
 
-# --- 3. YOUTUBE AVISO ---
-def run_aviso_tasks():
+# --- 3. YOUTUBE AVISO (ADS + LIKE + SUB) ---
+def yt_sapisid_auth(cookie_str):
+    sapisid = ""
+    for part in cookie_str.split(";"):
+        k, _, v = part.strip().partition("=")
+        if k in ("SAPISID", "__Secure-3PAPISID"):
+            sapisid = v
+            break
+    ts = int(time.time())
+    digest = hashlib.sha1(f"{ts} {sapisid} https://www.youtube.com".encode()).hexdigest()
+    return f"SAPISIDHASH {ts}_{digest}"
+
+def yt_like_video(video_id, cookie_str):
+    hd = {
+        "Cookie": cookie_str,
+        "Authorization": yt_sapisid_auth(cookie_str),
+        "Origin": "https://www.youtube.com",
+        "Referer": "https://www.youtube.com/",
+        "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
+        "X-Origin": "https://www.youtube.com"
+    }
+    ctx = {"client": {"clientName": "WEB", "clientVersion": "2.20240101.00.00"}}
+    r = requests.post("https://www.youtube.com/youtubei/v1/like/like", json={"context": ctx, "target": {"videoId": video_id}}, headers=hd, timeout=20)
+    return r.status_code == 200
+
+def yt_subscribe_channel(channel_id, cookie_str):
+    hd = {
+        "Cookie": cookie_str,
+        "Authorization": yt_sapisid_auth(cookie_str),
+        "Origin": "https://www.youtube.com",
+        "Referer": "https://www.youtube.com/",
+        "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
+        "X-Origin": "https://www.youtube.com"
+    }
+    ctx = {"client": {"clientName": "WEB", "clientVersion": "2.20240101.00.00"}}
+    r = requests.post("https://www.youtube.com/youtubei/v1/subscription/subscribe", json={"context": ctx, "channelIds": [channel_id]}, headers=hd, timeout=20)
+    return r.status_code == 200
+
+def run_aviso_tasks(yt_cookie=""):
     print(f"{PUTIH}[AVISO] Memeriksa task video YouTube Aviso...{RESET}")
     headers = {
         "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Mobile Safari/537.36",
@@ -495,17 +538,21 @@ def run_aviso_tasks():
     platform = "Linux+armv81"
     avail_url = f"https://aviso.bz/api/v1/youtube/tasks/available?hash={conf['hash']}&platform={platform}"
     try:
-        r = requests.get(avail_url, headers=aviso_hd, timeout=30)
-        tasks = r.json().get('ads', [])
+        avail_data = requests.get(avail_url, headers=aviso_hd, timeout=30).json()
+        tasks = avail_data.get('ads', [])
+        like_tasks = avail_data.get('like', [])
+        sub_tasks = avail_data.get('sub', [])
     except:
         return 0
 
-    if not tasks:
-        print(f"{PUTIH}[AVISO] Tidak ada video Aviso tersedia.{RESET}")
+    if not tasks and not like_tasks and not sub_tasks:
+        print(f"{PUTIH}[AVISO] Tidak ada task YouTube Aviso tersedia.{RESET}")
         return 0
 
-    print(f"{PUTIH}[AVISO] Ditemukan {len(tasks)} video Aviso.{RESET}")
+    print(f"{PUTIH}[AVISO] Ditemukan {len(tasks)} video, {len(like_tasks)} like, {len(sub_tasks)} subscribe.{RESET}")
     count = 0
+
+    # A. Video Ads
     for t in tasks:
         tid = t['id']
         dur = t['duration']
@@ -538,6 +585,67 @@ def run_aviso_tasks():
         except Exception as e:
             print(f"{MERAH}[AVISO] Error: {e}{RESET}")
         time.sleep(2)
+
+    # B. Like YouTube
+    if like_tasks or sub_tasks:
+        if not yt_cookie:
+            print(f"{KUNING}[AVISO] Cookie YouTube belum diisi (isi di menu [2]), skip task like/sub.{RESET}")
+        else:
+            for lt in like_tasks:
+                tid = lt['id']
+                amt = lt.get('amount', 0)
+                print(f"{PUTIH}[AVISO-LIKE] Memulai Task ID: {tid}...{RESET}")
+                try:
+                    st = requests.post("https://aviso.bz/api/v1/youtube/tasks/start", json={
+                        "taskId": tid, "hash": conf['hash'], "type": "like",
+                        "platform": "Linux armv81", "userId": conf['user_id'], "userSig": conf['user_sig']
+                    }, headers=aviso_hd, timeout=30).json()
+                    att_id = st.get('attemptId')
+                    vid_url = st.get('url', '')
+                    m_vid = re.search(r'(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})', vid_url)
+                    if att_id and m_vid:
+                        vid = m_vid.group(1)
+                        if yt_like_video(vid, yt_cookie):
+                            time.sleep(4)
+                            fin = requests.post("https://aviso.bz/api/v1/youtube/tasks/complete", json={"attemptId": att_id}, headers=aviso_hd, timeout=30).text
+                            if '"earned"' in fin or '"success"' in fin or '"ok"' in fin.lower():
+                                print(f"{HIJAU}[AVISO-LIKE] Success! (+${amt}){RESET}")
+                                count += 1
+                            else:
+                                print(f"{KUNING}[AVISO-LIKE] Selesai (respon: {fin[:80]}){RESET}")
+                        else:
+                            print(f"{MERAH}[AVISO-LIKE] Gagal like video {vid} (cek cookie YouTube).{RESET}")
+                except Exception as e:
+                    print(f"{MERAH}[AVISO-LIKE] Error: {e}{RESET}")
+                time.sleep(2)
+
+            # C. Subscribe YouTube
+            for sb in sub_tasks:
+                tid = sb['id']
+                amt = sb.get('amount', 0)
+                print(f"{PUTIH}[AVISO-SUB] Memulai Task ID: {tid}...{RESET}")
+                try:
+                    st = requests.post("https://aviso.bz/api/v1/youtube/tasks/start", json={
+                        "taskId": tid, "hash": conf['hash'], "type": "sub",
+                        "platform": "Linux armv81", "userId": conf['user_id'], "userSig": conf['user_sig']
+                    }, headers=aviso_hd, timeout=30).json()
+                    att_id = st.get('attemptId')
+                    ch_id = st.get('channelId')
+                    if att_id and ch_id:
+                        if yt_subscribe_channel(ch_id, yt_cookie):
+                            time.sleep(4)
+                            fin = requests.post("https://aviso.bz/api/v1/youtube/tasks/complete", json={"attemptId": att_id}, headers=aviso_hd, timeout=30).text
+                            if '"earned"' in fin or '"success"' in fin or '"ok"' in fin.lower():
+                                print(f"{HIJAU}[AVISO-SUB] Success! (+${amt}){RESET}")
+                                count += 1
+                            else:
+                                print(f"{KUNING}[AVISO-SUB] Selesai (respon: {fin[:80]}){RESET}")
+                        else:
+                            print(f"{MERAH}[AVISO-SUB] Gagal subscribe channel {ch_id} (cek cookie YouTube).{RESET}")
+                except Exception as e:
+                    print(f"{MERAH}[AVISO-SUB] Error: {e}{RESET}")
+                time.sleep(2)
+
     return count
 
 # --- 4. YOUTUBE SUBSCRIBE (MAKEYOUTASK) ---
@@ -659,7 +767,7 @@ def run_yt_sub_once(app_id, user_id):
             return {"status": "error", "wait": 10}
 
 # --- SMART BOT ENGINE (ALL-IN-ONE) ---
-def run_smart_bot(apikey, email, pwd):
+def run_smart_bot(apikey, email, pwd, yt_cookie=""):
     print(f"{CYAN}=============================================={RESET}")
     print(f"{HIJAU}      [SMART BOT] AUTO FARMING CLAIMTRX{RESET}")
     print(f"{PUTIH}   Prioritas Utama : FAUCET CLAIM{RESET}")
@@ -738,7 +846,7 @@ def run_smart_bot(apikey, email, pwd):
 
             # Rotasi C: YouTube Aviso
             print(f"{PUTIH}\n--- [ROTASI 3] Farming YouTube Aviso ---{RESET}")
-            run_aviso_tasks()
+            run_aviso_tasks(yt_cookie)
 
             if faucet_locked:
                 print(f"{HIJAU}[SMART] Rotasi selesai, cek ulang status koin & unlock Faucet...{RESET}")
@@ -761,18 +869,21 @@ def run_smart_bot(apikey, email, pwd):
 
 def main():
     cfg = load_config()
-    apikey   = cfg['apikey']
-    email    = cfg['email']
-    pwd      = cfg['password']
+    apikey    = cfg['apikey']
+    email     = cfg['email']
+    pwd       = cfg['password']
+    yt_cookie = cfg.get('yt_cookie', '')
 
     while True:
         clear_screen()
+        yt_stat = f"{HIJAU}Terisi{RESET}" if yt_cookie else f"{MERAH}Kosong{RESET}"
         print(f"{CYAN}==============================================")
         print(f"{PUTIH}       CLAIMTRX AUTO BOT (PYTHON EDITION)")
         print(f"{HIJAU}       Dev: MoneyMaker_w / Smart Bot")
         print(f"{CYAN}=============================================={RESET}")
         print(" [1] Config Akun (Email, Password & API Key)")
-        print(" [2] Run Smart Bot (Auto Faucet + YT Sub + PTC + Aviso)")
+        print(f" [2] Login Cookie YouTube ({yt_stat})")
+        print(" [3] Run Smart Bot (Auto Faucet + YT Sub + PTC + Aviso)")
         print(" [0] Exit")
         print(f"{CYAN}=============================================={RESET}")
         opt = input(f"{KUNING} Pilih > {RESET}").strip()
@@ -800,6 +911,21 @@ def main():
 
         elif opt == '2':
             clear_screen()
+            print(f"{CYAN}=== LOGIN COOKIE YOUTUBE ==={RESET}")
+            print(f"{PUTIH}Paste cookie YouTube dari browser (harus ada SAPISID / __Secure-3PAPISID).{RESET}")
+            print(f"{PUTIH}(Tekan ENTER tanpa isi jika ingin batal){RESET}\n")
+            new_yt = input(f"{KUNING}Cookie YouTube > {RESET}").strip()
+            if new_yt:
+                cfg['yt_cookie'] = new_yt
+                save_config(cfg)
+                yt_cookie = new_yt
+                print(f"\n{HIJAU}Cookie YouTube berhasil disimpan!{RESET}")
+            else:
+                print(f"\n{KUNING}Tidak ada perubahan.{RESET}")
+            time.sleep(2)
+
+        elif opt == '3':
+            clear_screen()
             if not check_login():
                 print(f"{KUNING}Memeriksa sesi login ClaimTRX...{RESET}")
                 if not do_login(apikey, email, pwd):
@@ -809,7 +935,7 @@ def main():
             else:
                 print(f"{HIJAU}Sesi login valid.{RESET}")
 
-            run_smart_bot(apikey, email, pwd)
+            run_smart_bot(apikey, email, pwd, yt_cookie)
             input(f"\n{PUTIH}Tekan Enter untuk kembali ke menu...{RESET}")
 
         elif opt == '0':
