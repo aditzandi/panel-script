@@ -1,54 +1,101 @@
-"""Bear Farm (@BEAR_FARM_1_BOT) Termux-ready pure HTTP bot: Telethon + Requests (Tanpa Chrome)."""
+"""Bear Farm (@BEAR_FARM_1_BOT) automation bot: Telethon Login + Chrome CDP."""
 
 import argparse
 import asyncio
+import base64
 import json
 import os
-import re
+import random
+import sys
 import time
 import urllib.parse
-import uuid
 from datetime import datetime
 from pathlib import Path
 
 import requests
+from playwright.sync_api import sync_playwright, Page, TimeoutError as PlaywrightTimeoutError
 from telethon import TelegramClient
 from telethon.errors import SessionPasswordNeededError
 from telethon.tl.functions.messages import RequestWebViewRequest
 
+
+CDP_URL = "http://localhost:9222"
 APP_HOST = "bear-farm-earn.vercel.app"
-BASE_URL = f"https://{APP_HOST}"
 BOT_USERNAME = "@BEAR_FARM_1_BOT"
 BASE_DIR = Path(__file__).resolve().parent
 SESSION_PATH = str(BASE_DIR / "bear_farm")
+CONFIG_PATH = BASE_DIR / "telethon_config.json"
+
+
+# ---------------------------------------------------------------------------
+# Logger
+# ---------------------------------------------------------------------------
+# Format:  14:32:05 │ DAILY   │ ✔ Reward berhasil diklaim
+#          waktu      kategori   status + pesan
+
+if os.name == "nt":
+    os.system("")  # aktifkan ANSI color di terminal Windows
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # supaya simbol tampil benar
+except Exception:
+    pass
+
+USE_COLOR = sys.stdout.isatty()
+RESET = "\033[0m"
+DIM = "\033[90m"
+BOLD = "\033[1m"
+
+LEVELS = {
+    "info": ("•", "\033[36m"),   # cyan
+    "ok": ("✔", "\033[32m"),     # hijau
+    "warn": ("!", "\033[33m"),   # kuning
+    "error": ("✖", "\033[31m"),  # merah
+    "wait": ("…", "\033[90m"),   # abu-abu
+}
+WIDTH = 60
+
+
+def _paint(text: str, color: str) -> str:
+    return f"{color}{text}{RESET}" if USE_COLOR else text
+
+
+def log(msg: str, level: str = "info", tag: str = "BOT") -> None:
+    now = datetime.now().strftime("%H:%M:%S")
+    symbol, color = LEVELS.get(level, LEVELS["info"])
+    prefix = _paint(f"{now} │ {tag:<7} │", DIM)
+    print(f"{prefix} {_paint(symbol, color)} {msg}", flush=True)
+
+
+def section(title: str) -> None:
+    """Print a header line to separate big blocks of output."""
+    print(flush=True)
+    print(_paint("═" * WIDTH, DIM), flush=True)
+    print(_paint(f"  {title}", BOLD), flush=True)
+    print(_paint("═" * WIDTH, DIM), flush=True)
+
+
+def summary(title: str, rows: list[tuple[str, str]]) -> None:
+    """Print a compact key/value summary block."""
+    print(_paint("─" * WIDTH, DIM), flush=True)
+    print(_paint(f"  {title}", BOLD), flush=True)
+    for key, value in rows:
+        print(f"    {key:<14}: {value}", flush=True)
+    print(_paint("─" * WIDTH, DIM), flush=True)
+
 
 DEFAULT_API_ID = 2040
 DEFAULT_API_HASH = "b18441a1ff607e10a989891a5462e627"
 
-# TanStack Start Server Function hashes
-FN_TELEGRAM_AUTH = "2c379c75fa292b89253528e5ee73f52656de269d4a9d966c2444de977adb0ad8"
-FN_BOOTSTRAP = "0080a9f8f37a33f0f31aea250c2e5a26eb2275b0ee81539734c88f043b02d27e"
-FN_START_MINING = "51001127d2841954e52faa4dae76ba7ed73472426afdaf8bb49e99d3b2a1eccd"
-FN_CLAIM_MINING = "d106d734f354f62a2775e42e54830e22861f1b258d2a749a14274613faedfd5a"
-FN_CLAIM_DAILY = "8b669e695d7e2f3b7fa6cab3bd2d02a061d3a80b7bba527b92982c26cc419c4b"
-FN_LIST_ADS = "54a88f095ea0d19b4ed27ee8085256509762083f30e4f958c04889e1547a11d1"
-FN_START_AD = "0b76905a13ed6ce5c27631b7e7b585e66efa850973b86691aa0a45a748eacbb4"
-FN_CLAIM_AD = "3f0f7204101d0fee028a1e5196d493209824ff1e53541ca257c65d825ae41367"
-
-
-def log(msg: str) -> None:
-    now = datetime.now().strftime("%H:%M:%S")
-    print(f"[{now}] {msg}", flush=True)
-
 
 def load_telethon_config() -> tuple[int, str]:
+    """Load Telegram API ID and API Hash (uses default public client if not set)."""
     api_id = os.environ.get("TG_API_ID") or DEFAULT_API_ID
     api_hash = os.environ.get("TG_API_HASH") or DEFAULT_API_HASH
     return int(api_id), str(api_hash)
 
 
-async def telethon_get_init_data() -> str:
-    """Login via Telethon (No HP -> OTP) and extract tgWebAppData."""
+async def telethon_login_and_get_webview() -> str:
+    """Login via Telethon (No HP -> OTP) and fetch Bear Farm WebView URL."""
     api_id, api_hash = load_telethon_config()
     client = TelegramClient(SESSION_PATH, api_id, api_hash)
     await client.connect()
@@ -64,273 +111,401 @@ async def telethon_get_init_data() -> str:
             await client.sign_in(password=pw)
 
     me = await client.get_me()
-    log(f"[TELETHON] Login berhasil: {me.first_name} (@{me.username or me.id})")
+    log(f"Login berhasil sebagai {me.first_name} (@{me.username or me.id})", "ok", "LOGIN")
 
     res = await client(
         RequestWebViewRequest(
             peer=BOT_USERNAME,
             bot=BOT_USERNAME,
-            platform="android",
-            url=f"{BASE_URL}/",
+            platform="web",
+            url=f"https://{APP_HOST}/",
         )
     )
     await client.disconnect()
+    return res.url
 
-    frag = urllib.parse.urlparse(res.url).fragment
+
+def find_bear_farm_frame(playwright) -> tuple[Page, object]:
+    """Connect to Chrome CDP and locate the Bear Farm iframe."""
+    browser = playwright.chromium.connect_over_cdp(CDP_URL)
+    for context in browser.contexts:
+        for page in context.pages:
+            if "web.telegram.org" in page.url:
+                iframe_el = page.locator(f'iframe[src*="{APP_HOST}"]').first
+                if iframe_el.count() > 0:
+                    return page, page.frame_locator(f'iframe[src*="{APP_HOST}"]').first
+            for frame in page.frames:
+                if APP_HOST in frame.url:
+                    return page, frame
+    raise RuntimeError(
+        f"Tidak menemukan mini-app {APP_HOST} di Chrome ({CDP_URL}). "
+        "Pastikan Telegram Web sudah terbuka dan mini-app @BEAR_FARM_1_BOT sudah dijalankan."
+    )
+
+
+def dismiss_modals(page: Page, frame) -> None:
+    """Close any blocking modal overlay (z-[100] or dialog) if present."""
+    modal = frame.locator("div.fixed.inset-0").first
+    if modal.count() > 0 and modal.is_visible():
+        btn = modal.locator("button").first
+        if btn.count() > 0 and btn.is_visible():
+            btn.click()
+            page.wait_for_timeout(800)
+
+
+def navigate_tab(page: Page, frame, href: str) -> None:
+    """Click bottom navigation tab by href, or goto directly in standalone mode."""
+    dismiss_modals(page, frame)
+    link = frame.locator(f'a[href="{href}"]').last
+    if link.count() > 0:
+        link.click(force=True)
+        page.wait_for_timeout(1500)
+    if frame is page and not page.url.endswith(href):
+        page.goto(f"https://{APP_HOST}{href}", wait_until="domcontentloaded")
+        page.wait_for_timeout(2000)
+
+
+def get_balance(frame) -> str:
+    """Read current BFT balance text if visible."""
+    try:
+        text = frame.locator("body").inner_text()
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        for i, line in enumerate(lines):
+            if "Balance:" in line:
+                return line
+            if line == "BFT" and i > 0 and lines[i - 1].replace(",", "").replace(".", "").isdigit():
+                return f"{lines[i - 1]} BFT"
+    except Exception:
+        pass
+    return "Unknown"
+
+
+def claim_daily_reward(page: Page, frame) -> bool:
+    """Claim daily reward on Farm (/) page if available."""
+    navigate_tab(page, frame, "/")
+    dismiss_modals(page, frame)
+    btn = frame.locator('button:has-text("Claim day")').first
+    if btn.count() > 0 and btn.is_visible() and btn.is_enabled():
+        label = btn.inner_text().strip()
+        log(f"Tersedia: '{label}' -> mengklaim...", "info", "DAILY")
+        btn.click()
+        page.wait_for_timeout(2000)
+        dismiss_modals(page, frame)
+        log("Reward berhasil diklaim", "ok", "DAILY")
+        return True
+    log("Belum tersedia / sudah diklaim hari ini", "wait", "DAILY")
+    return False
+
+
+def handle_mining(page: Page, frame) -> bool:
+    """Claim finished mining cycle and/or start mining on Farm (/) page."""
+    navigate_tab(page, frame, "/")
+    dismiss_modals(page, frame)
+    changed = False
+
+    claim_btn = frame.locator('button:has-text("Claim")').filter(
+        has_not_text="Claim day"
+    ).first
+    if claim_btn.count() > 0 and claim_btn.is_visible() and claim_btn.is_enabled():
+        label = claim_btn.inner_text().strip()
+        log(f"Mining selesai, menekan '{label}'...", "info", "MINING")
+        claim_btn.click()
+        page.wait_for_timeout(2500)
+        dismiss_modals(page, frame)
+        log("Hasil mining berhasil diklaim", "ok", "MINING")
+        changed = True
+
+    start_btn = frame.locator('button:has-text("Start mining")').first
+    if start_btn.count() > 0 and start_btn.is_visible() and start_btn.is_enabled():
+        log("Memulai siklus mining baru...", "info", "MINING")
+        start_btn.click()
+        page.wait_for_timeout(2500)
+        dismiss_modals(page, frame)
+        log("Mining dimulai", "ok", "MINING")
+        changed = True
+    else:
+        log("Mining sedang berjalan (belum waktunya claim)", "wait", "MINING")
+
+    return changed
+
+
+def handle_tasks(page: Page, frame, context) -> int:
+    """Start, verify, and claim all available tasks in Main & Partner tabs."""
+    navigate_tab(page, frame, "/tasks")
+    claimed_count = 0
+    started_count = 0
+
+    for tab_name in ["Main"]:
+        dismiss_modals(page, frame)
+        tab_btn = frame.locator(f'button:has-text("{tab_name}")').first
+        if tab_btn.count() > 0 and tab_btn.is_visible():
+            tab_btn.click()
+            page.wait_for_timeout(1200)
+
+        for _ in range(25):
+            dismiss_modals(page, frame)
+            start_btn = frame.locator('button:has-text("Start")').first
+            if start_btn.count() == 0 or not start_btn.is_visible() or not start_btn.is_enabled():
+                break
+            pages_before = len(context.pages)
+            started_count += 1
+            log(f"[{tab_name}] Start task #{started_count}", "info", "TASKS")
+            start_btn.click()
+            page.wait_for_timeout(2000)
+            if len(context.pages) > pages_before:
+                for p in context.pages[pages_before:]:
+                    try:
+                        p.close()
+                    except Exception:
+                        pass
+            dismiss_modals(page, frame)
+            page.wait_for_timeout(1000)
+
+        for action_text in ["Verify", "Claim"]:
+            for _ in range(25):
+                dismiss_modals(page, frame)
+                btn = frame.locator(f'button:has-text("{action_text}")').first
+                if btn.count() == 0 or not btn.is_visible() or not btn.is_enabled():
+                    break
+                claimed_count += 1
+                log(f"[{tab_name}] {action_text} (aksi #{claimed_count})", "info", "TASKS")
+                btn.click()
+                page.wait_for_timeout(2000)
+                dismiss_modals(page, frame)
+
+    if claimed_count or started_count:
+        log(f"Selesai: {started_count} task dimulai, {claimed_count} verify/claim", "ok", "TASKS")
+    else:
+        log("Tidak ada task yang bisa diproses", "wait", "TASKS")
+    return claimed_count
+
+
+def handle_watch_ads(page: Page, frame, max_ads: int = 50) -> int:
+    """Watch all available ads across all cards on /ads page."""
+    navigate_tab(page, frame, "/ads")
+    try:
+        frame.locator('button:has-text("Watch")').first.wait_for(state="visible", timeout=10000)
+    except PlaywrightTimeoutError:
+        body_preview = frame.locator("body").inner_text()[:300].replace("\n", " | ")
+        log("Tidak ada tombol 'Watch' yang muncul", "wait", "ADS")
+        log(f"Isi halaman: {body_preview}", "wait", "ADS")
+        return 0
+    watched = 0
+    card_idx = 0
+
+    for _ in range(max_ads):
+        dismiss_modals(page, frame)
+        watch_btns = frame.locator('button:has-text("Watch"):not([disabled])')
+        total = watch_btns.count()
+        if total == 0 or card_idx >= total:
+            break
+        btn = watch_btns.nth(card_idx)
+        if not btn.is_visible():
+            card_idx += 1
+            continue
+        log(f"Menonton iklan #{watched + 1} (kartu {card_idx + 1}/{total})...", "info", "ADS")
+        btn.click()
+        page.wait_for_timeout(18000)
+        if frame.locator('text="No ad right now"').count() > 0:
+            log(f"Kartu {card_idx + 1} kosong ('No ad right now'), lanjut ke kartu berikutnya", "warn", "ADS")
+            dismiss_modals(page, frame)
+            card_idx += 1
+            continue
+        dismiss_modals(page, frame)
+        watched += 1
+        log(f"Iklan #{watched} selesai", "ok", "ADS")
+
+    if watched:
+        log(f"Selesai: {watched} iklan ditonton", "ok", "ADS")
+    else:
+        log("Tidak ada iklan yang ditonton", "wait", "ADS")
+    return watched
+
+
+def run_until_done(page: Page, frame, context, skip_browser_ads: bool = False) -> None:
+    """Run all claims repeatedly until nothing is left for today."""
+    pass_num = 1
+    while True:
+        section(f"PASS #{pass_num}  |  Balance: {get_balance(frame)}")
+        daily = claim_daily_reward(page, frame)
+        mining = handle_mining(page, frame)
+        tasks = handle_tasks(page, frame, context)
+        ads = 0 if skip_browser_ads else handle_watch_ads(page, frame)
+
+        summary(
+            f"Ringkasan Pass #{pass_num}",
+            [
+                ("Daily reward", "✔ diklaim" if daily else "- tidak ada"),
+                ("Mining", "✔ ada aksi" if mining else "- berjalan"),
+                ("Tasks", f"{tasks} aksi" if tasks else "- tidak ada"),
+                ("Iklan", f"{ads} ditonton" if ads else "- tidak ada"),
+                ("Balance", get_balance(frame)),
+            ],
+        )
+
+        if not daily and not mining and tasks == 0 and ads == 0:
+            log("Semua task, daily reward, dan iklan hari ini TUNTAS. Tidak ada yang tersisa sampai reset besok.", "ok", "DONE")
+            break
+        pass_num += 1
+        page.wait_for_timeout(2000)
+
+
+def watch_ads_http(webview_url: str, max_ads: int = 5) -> int:
+    """Simulate Adsgram ad watching via pure HTTP requests (like hero_rpg_bot)."""
+    frag = urllib.parse.urlparse(webview_url).fragment
     init_data = urllib.parse.parse_qs(frag).get("tgWebAppData", [""])[0]
     if not init_data:
-        raise RuntimeError("Gagal mengambil tgWebAppData dari Telegram WebView.")
-    return init_data
+        return 0
+    parsed = urllib.parse.parse_qs(init_data)
+    user_str = parsed.get("user", ["{}"])[0]
+    try:
+        tg_id = str(json.loads(user_str).get("id", ""))
+    except Exception:
+        tg_id = ""
+    auth_date = parsed.get("auth_date", [""])[0]
+    query_id = parsed.get("query_id", [""])[0]
+    signature = parsed.get("signature", [""])[0]
+    check_str = f"auth_date={auth_date}\nquery_id={query_id}\nuser={user_str}"
+    data_check = base64.b64encode(check_str.encode("utf-8")).decode("utf-8")
 
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Referer": f"https://{APP_HOST}/",
+        "Origin": f"https://{APP_HOST}",
+    }
 
-def _seroval_encode_node(val, counter: list[int]):
-    if val is None:
-        return {"t": 2}
-    if isinstance(val, bool):
-        return {"t": 3 if val else 4}
-    if isinstance(val, (int, float)):
-        return {"t": 0, "s": val}
-    if isinstance(val, str):
-        return {"t": 1, "s": val}
-    if isinstance(val, list):
-        idx = counter[0]
-        counter[0] += 1
-        return {"t": 9, "i": idx, "a": [_seroval_encode_node(x, counter) for x in val], "o": 0}
-    if isinstance(val, dict):
-        idx = counter[0]
-        counter[0] += 1
-        keys = list(val.keys())
-        vals = [_seroval_encode_node(val[k], counter) for k in keys]
-        return {"t": 10, "i": idx, "p": {"k": keys, "v": vals}, "o": 0}
-    return {"t": 1, "s": str(val)}
-
-
-def seroval_encode_payload(data: dict) -> dict:
-    counter = [0]
-    root = _seroval_encode_node({"data": data}, counter)
-    return {"t": root, "f": 127, "m": []}
-
-
-def seroval_decode(node, refs=None):
-    if refs is None:
-        refs = {}
-    if not isinstance(node, dict):
-        return node
-    if "t" in node and "f" in node and isinstance(node["t"], dict):
-        return seroval_decode(node["t"], refs)
-    t = node.get("t")
-    if t in (0, 1):
-        return node.get("s")
-    if t == 2:
-        return None
-    if t == 3:
-        return True
-    if t == 4:
-        return False
-    if t == 9:
-        arr = [seroval_decode(x, refs) for x in node.get("a", [])]
-        if "i" in node:
-            refs[node["i"]] = arr
-        return arr
-    if t == 10:
-        p = node.get("p", {})
-        keys = p.get("k", [])
-        vals = p.get("v", [])
-        obj = {}
-        if "i" in node:
-            refs[node["i"]] = obj
-        for k, v in zip(keys, vals):
-            obj[k] = seroval_decode(v, refs)
-        return obj
-    if t == 11 and "i" in node:
-        return refs.get(node["i"])
-    return node
-
-
-class BearFarmHTTP:
-    def __init__(self):
-        self.session = requests.Session()
-        self.session.headers.update({
-            "User-Agent": "Mozilla/5.0 (Linux; Android 13; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-            "Accept": "application/x-tss-framed, application/x-ndjson, application/json",
-            "Content-Type": "application/json",
-            "Origin": BASE_URL,
-            "Referer": f"{BASE_URL}/",
-            "x-tsr-serverfn": "true",
-        })
-        self.token = ""
-        self.device_id = str(uuid.uuid4())
-
-    def call_fn(self, fn_hash: str, data: dict) -> dict:
-        payload = seroval_encode_payload(data)
-        r = self.session.post(f"{BASE_URL}/_serverFn/{fn_hash}", json=payload, timeout=20)
-        text = r.text.strip()
-        last_obj = None
-        for line in text.splitlines():
-            line = line.strip()
-            if not line:
-                continue
+    watched = 0
+    for block_id in ["55403", "55404"]:
+        for _ in range(max_ads):
+            params = {
+                "envType": "telegram",
+                "blockId": block_id,
+                "platform": "Win32",
+                "language": "en",
+                "top_domain": APP_HOST,
+                "signature": signature,
+                "data_check_string": data_check,
+                "sdk_version": "2.2.5",
+                "tg_id": tg_id,
+                "tg_platform": "web",
+                "tma_version": "9.6",
+                "request_id": "".join(str(random.randint(0, 9)) for _ in range(29)),
+            }
             try:
-                parsed = json.loads(line)
-                decoded = seroval_decode(parsed)
-                if isinstance(decoded, dict):
-                    last_obj = decoded
-            except Exception:
-                pass
-        if r.status_code >= 400:
-            err_msg = last_obj.get("message") if isinstance(last_obj, dict) else text[:200]
-            raise RuntimeError(f"HTTP {r.status_code}: {err_msg}")
-        if isinstance(last_obj, dict) and "result" in last_obj:
-            return last_obj["result"] if last_obj["result"] is not None else {}
-        return last_obj if last_obj is not None else {}
-
-    def login(self, init_data: str) -> dict:
-        res = self.call_fn(FN_TELEGRAM_AUTH, {
-            "initData": init_data,
-            "startParam": "",
-            "deviceId": self.device_id,
-        })
-        self.token = res.get("token", "")
-        if not self.token:
-            raise RuntimeError(f"Login gagal: {res}")
-        return res
-
-    def bootstrap(self) -> dict:
-        return self.call_fn(FN_BOOTSTRAP, {"token": self.token})
-
-    def claim_daily(self) -> bool:
-        try:
-            res = self.call_fn(FN_CLAIM_DAILY, {"token": self.token})
-            log(f"[DAILY] ✓ Berhasil claim Daily! +{res.get('awarded', '?')} BFT | Streak: {res.get('streak', '?')} | Balance: {res.get('balance', '?')} BFT")
-            return True
-        except Exception as e:
-            if "already" in str(e).lower() or "claimed" in str(e).lower():
-                log("[DAILY] Sudah diklaim hari ini.")
-            else:
-                log(f"[DAILY] Belum tersedia ({e})")
-            return False
-
-    def handle_mining(self, boot: dict) -> bool:
-        changed = False
-        mining = boot.get("mining") or {}
-        ends_at = mining.get("endsAt") or 0
-        now_ms = int(time.time() * 1000)
-
-        if ends_at and now_ms >= ends_at:
-            try:
-                res = self.call_fn(FN_CLAIM_MINING, {
-                    "token": self.token,
-                    "idempotencyKey": str(uuid.uuid4()),
-                })
-                log(f"[MINING] ✓ Panen berhasil! +{res.get('awarded', '?')} BFT | Balance: {res.get('balance', '?')} BFT")
-                changed = True
-                ends_at = 0
-            except Exception as e:
-                log(f"[MINING] Gagal claim: {e}")
-
-        if not ends_at or now_ms >= ends_at:
-            try:
-                res = self.call_fn(FN_START_MINING, {"token": self.token})
-                new_ends = res.get("endsAt", 0)
-                sisa_m = max(0, int((new_ends - int(time.time() * 1000)) / 60000))
-                log(f"[MINING] ✓ Mining dimulai! (Selesai dalam ~{sisa_m} menit)")
-                changed = True
-            except Exception as e:
-                if "active" in str(e).lower() or "running" in str(e).lower():
-                    log("[MINING] Sedang berjalan.")
-                else:
-                    log(f"[MINING] Info start: {e}")
-        else:
-            sisa_s = max(0, int((ends_at - now_ms) / 1000))
-            jam, rem = divmod(sisa_s, 3600)
-            menit, detik = divmod(rem, 60)
-            log(f"[MINING] Sedang berjalan — sisa {jam}j {menit}m {detik}d")
-
-        return changed
-
-    def handle_ads(self) -> int:
-        try:
-            net_res = self.call_fn(FN_LIST_ADS, {"token": self.token})
-        except Exception as e:
-            log(f"[ADS] Gagal ambil daftar iklan: {e}")
-            return 0
-
-        networks = net_res.get("networks", [])
-        if net_res.get("adsEnabled") is False or not networks:
-            log("[ADS] Fitur iklan sedang nonaktif / tidak ada kartu.")
-            return 0
-
-        watched = 0
-        for net in networks:
-            net_id = net.get("id")
-            title = net.get("name") or net.get("title") or net_id
-            rem = net.get("remainingToday", 0)
-            limit = net.get("dailyLimit", 5)
-            done = limit - rem
-            if rem <= 0:
-                continue
-
-            for _ in range(rem):
-                try:
-                    st = self.call_fn(FN_START_AD, {"token": self.token, "networkId": net_id})
-                    session_id = st.get("sessionId")
-                    wait_sec = st.get("waitSeconds", 15)
-                    if not session_id:
-                        log(f"[ADS] [{title}] Gagal start: {st}")
-                        break
-                    done += 1
-                    log(f"[ADS] Menonton [{title}] ({done}/{limit}) — tunggu {wait_sec}d...")
-                    time.sleep(wait_sec + 0.5)
-                    cl = self.call_fn(FN_CLAIM_AD, {"token": self.token, "sessionId": session_id})
-                    watched += 1
-                    log(f"[ADS] ✓ [{title}] +{cl.get('awarded', '?')} BFT! (Total sesi: {watched})")
-                    time.sleep(2)
-                except Exception as e:
-                    log(f"[ADS] [{title}] Berhenti: {e}")
+                r = requests.get("https://api.adsgram.ai/adv", params=params, headers=headers, timeout=10)
+                banners = r.json().get("banners", []) if r.status_code == 200 else []
+                if not banners:
                     break
+                trackings = banners[0].get("banner", {}).get("trackings", [])
+                track_map = {t["name"]: t["value"] for t in trackings}
+                if "render" in track_map:
+                    requests.get(track_map["render"], headers=headers, timeout=10)
+                time.sleep(random.uniform(0.3, 0.7))
+                if "show" in track_map:
+                    requests.get(track_map["show"], headers=headers, timeout=10)
+                time.sleep(random.uniform(12.5, 14.5))
+                if "reward" in track_map:
+                    requests.get(track_map["reward"], headers=headers, timeout=10)
+                watched += 1
+                log(f"Block {block_id}: iklan #{watched} selesai ditonton", "ok", "ADS-HTTP")
+            except Exception as e:
+                log(f"Error: {e}", "error", "ADS-HTTP")
+                break
+    return watched
 
-        if watched == 0:
-            log("[ADS] Semua kuota iklan hari ini sudah habis.")
-        return watched
+
+def wait_next_cycle(interval_sec: int) -> None:
+    log(f"Menunggu {interval_sec} detik untuk siklus berikutnya...", "wait", "SYSTEM")
+    time.sleep(interval_sec)
 
 
-def run_bot(once: bool = False, interval_sec: int = 300) -> None:
-    init_data = asyncio.run(telethon_get_init_data())
-    bot = BearFarmHTTP()
-    auth = bot.login(init_data)
-    user = auth.get("user", {})
-    log(f"[USER] {user.get('firstName', 'User')} | Balance: {user.get('balance', 0)} BFT")
+def run_telethon_mode(once: bool = False, interval_sec: int = 300) -> None:
+    """Login Telethon, open WebView headlessly, and run bot."""
+    webview_url = asyncio.run(telethon_login_and_get_webview())
+    log("Menjalankan Bear Farm di background (headless)...", "info", "SYSTEM")
+    with sync_playwright() as p:
+        profile_dir = str(BASE_DIR / "chrome_profile")
+        context = p.chromium.launch_persistent_context(
+            user_data_dir=profile_dir,
+            channel="chrome",
+            headless=True,
+            locale="id-ID",
+            args=["--disable-blink-features=AutomationControlled"],
+            viewport={"width": 430, "height": 860},
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
+        context.add_init_script("""
+            Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            window.chrome = window.chrome || { runtime: {} };
+            Object.defineProperty(navigator, 'languages', { get: () => ['id-ID', 'id', 'en-US', 'en'] });
+            Object.defineProperty(window, 'outerWidth', { get: () => 430 });
+            Object.defineProperty(window, 'outerHeight', { get: () => 860 });
+        """)
+        page = context.pages[0] if context.pages else context.new_page()
+        page.goto(webview_url, wait_until="domcontentloaded")
+        page.wait_for_timeout(3000)
 
-    while True:
+        while True:
+            try:
+                run_until_done(page, page, context, skip_browser_ads=False)
+                navigate_tab(page, page, "/")
+                log(f"Balance akhir: {get_balance(page)}", "ok", "SYSTEM")
+            except PlaywrightTimeoutError as e:
+                log(f"Timeout: {e}", "error", "SYSTEM")
+            except Exception as e:
+                log(f"Error: {e}", "error", "SYSTEM")
+
+            if once:
+                break
+            wait_next_cycle(interval_sec)
+
         try:
-            boot = bot.bootstrap()
-            u = boot.get("user", {})
-            log(f"=== Siklus Baru | Balance: {u.get('balance', '?')} BFT ===")
-            bot.claim_daily()
-            bot.handle_mining(boot)
-            bot.handle_ads()
-        except Exception as e:
-            log(f"[ERROR] {e}")
-            if "401" in str(e) or "unauthorized" in str(e).lower() or "token" in str(e).lower():
-                log("[AUTH] Refresh initData via Telethon...")
-                init_data = asyncio.run(telethon_get_init_data())
-                bot.login(init_data)
+            context.close()
+        except Exception:
+            pass
 
-        if once:
-            break
-        log(f"[WAIT] Menunggu {interval_sec} detik sebelum siklus berikutnya...")
-        time.sleep(interval_sec)
+
+def run_cdp_mode(once: bool = False, interval_sec: int = 300) -> None:
+    """Connect to existing Chrome CDP port 9222 and run bot."""
+    with sync_playwright() as p:
+        while True:
+            try:
+                page, frame = find_bear_farm_frame(p)
+                run_until_done(page, frame, page.context)
+                log(f"Balance akhir: {get_balance(frame)}", "ok", "SYSTEM")
+            except PlaywrightTimeoutError as e:
+                log(f"Timeout: {e}", "error", "SYSTEM")
+            except Exception as e:
+                log(f"Error: {e}", "error", "SYSTEM")
+
+            if once:
+                break
+            wait_next_cycle(interval_sec)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Bear Farm Bot (Pure HTTP - Termux Ready)")
-    parser.add_argument("--once", action="store_true", help="Jalankan 1 siklus lalu keluar")
+    parser = argparse.ArgumentParser(description="Bear Farm (@BEAR_FARM_1_BOT) Auto-Claim Bot")
+    parser.add_argument("--once", action="store_true", help="Jalankan sampai tuntas 1x lalu keluar")
     parser.add_argument("--interval", type=int, default=300, help="Jeda antar siklus dalam detik (default: 300)")
+    parser.add_argument("--mode", choices=["telethon", "cdp"], help="Pilih mode langsung tanpa menu")
     args = parser.parse_args()
 
-    print("\n=== BEAR FARM BOT (@BEAR_FARM_1_BOT) [TERMUX / PURE HTTP] ===")
-    print("Tanpa Chrome • Tanpa Playwright • Auto Mining & Auto Ads\n")
-    run_bot(once=args.once, interval_sec=args.interval)
+    mode = args.mode
+    if not mode:
+        print("\n=== BEAR FARM BOT (@BEAR_FARM_1_BOT) ===")
+        print("1. Login Telethon (No HP -> OTP -> Start Bot)")
+        print("2. Start Bot via Chrome CDP (port 9222)")
+        choice = input("Pilih menu [1/2]: ").strip()
+        mode = "telethon" if choice == "1" else "cdp"
+
+    try:
+        if mode == "telethon":
+            run_telethon_mode(once=args.once, interval_sec=args.interval)
+        else:
+            run_cdp_mode(once=args.once, interval_sec=args.interval)
+    except KeyboardInterrupt:
+        log("Bot dihentikan oleh user.", "warn", "SYSTEM")
+        sys.exit(0)
 
 
 if __name__ == "__main__":
