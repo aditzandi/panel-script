@@ -306,18 +306,20 @@ def myt_sub_round():
 
 
 def av_keys():
-    _, _, html = http_req(f"{HOST}/watch/")
-    m_api = re.search(r'data-aviso-api-key="([^"]+)"|apiKey["\']?\s*[:=]\s*["\']([^"\']+)', html)
-    m_hash = re.search(r'userHash["\']?\s*[:=]\s*["\']([^"\']+)', html)
-    m_uid = re.search(r'userId["\']?\s*[:=]\s*["\']?(\d+)', html)
-    m_sig = re.search(r'userSig["\']?\s*[:=]\s*["\']([^"\']+)', html)
-    if not (m_api and m_hash and m_uid and m_sig):
+    code, _, html = http_req(f"{HOST}/integrations/aviso/widget", headers={"Referer": f"{HOST}/watch/"})
+    if code != 200:
+        return None
+    m_api = re.search(r'data-api-key="([^"]+)"', html)
+    m_hash = re.search(r'data-user-hash="([^"]+)"', html)
+    m_uid = re.search(r'data-user-id="([^"]+)"', html)
+    m_sig = re.search(r'data-user-sig="([^"]+)"', html)
+    if not (m_api and m_hash):
         return None
     return {
-        "apikey": m_api.group(1) or m_api.group(2),
-        "hash": m_hash.group(1),
-        "uid": int(m_uid.group(1)),
-        "sig": m_sig.group(1),
+        "apikey": m_api.group(1),
+        "hash": m_hash.group(1).lower(),
+        "uid": m_uid.group(1) if m_uid else "",
+        "sig": m_sig.group(1) if m_sig else "",
     }
 
 
