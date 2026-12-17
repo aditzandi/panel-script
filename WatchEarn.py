@@ -286,7 +286,7 @@ def myt_sub_round():
     st = data.get("status", "unknown")
     if st == "cooldown":
         cd = max(10, int(data.get("retry_after", 60)))
-        log(f"YT-Sub cooldown: {cd}s", "wr")
+        log(f"YT-Sub cooldown: {cd//60:02d}:{cd%60:02d}", "wr")
         return False, cd
     if st != "available" or not data.get("task"):
         log(f"YT-Sub: {data.get('message', st)}", "i")
@@ -336,7 +336,7 @@ def myt_sub_round():
         return True, 0
     if sj.get("status") == "cooldown":
         cd = max(10, int(sj.get("retry_after", 60)))
-        log(f"YT-Sub cooldown: {cd}s", "wr")
+        log(f"YT-Sub cooldown: {cd//60:02d}:{cd%60:02d}", "wr")
         return False, cd
 
     err = sj.get("message", "submit gagal")
@@ -432,7 +432,7 @@ def aviso_round():
     try:
         cj_res = json.loads(craw)
         if "earned" in cj_res:
-            log(f"Aviso +${float(cj_res['earned']):.6f}", "ok")
+            log(f"Aviso {tp} +${float(cj_res['earned']):.6f} ({dur}s)", "ok")
     except Exception:
         pass
     return random.randint(20, 30)
