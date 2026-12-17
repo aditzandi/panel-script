@@ -25,7 +25,7 @@
         }
         {
           "label": "WatchEarn",
-          "file": "WatchEarn.php"
+          "file": "WatchEarn.py"
         }
         {
           "label": "ClaimTRX",
