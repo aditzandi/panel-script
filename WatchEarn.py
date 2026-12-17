@@ -60,7 +60,20 @@ opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
 def log(msg, tag="i"):
     ts = time.strftime("%H:%M:%S")
     ic = {"i": "•", "ok": "✓", "wr": "⚠", "er": "✗"}.get(tag, "•")
-    print(f"[{ts}] {ic} {msg}", flush=True)
+    print(f"\r\033[2K[{ts}] {ic} {msg}", flush=True)
+
+
+def wait_spin(label, secs):
+    secs = max(0, int(secs))
+    end = time.time() + secs
+    while True:
+        left = int(end - time.time() + 0.99)
+        if left <= 0:
+            break
+        mm, ss = divmod(left, 60)
+        print(f"\r\033[2K  ⏳ {label} {mm:02d}:{ss:02d}", end="", flush=True)
+        time.sleep(1)
+    print("\r\033[2K", end="", flush=True)
 
 
 def http_req(url, data=None, headers=None, json_body=None, use_jar=True, timeout=30):
@@ -294,7 +307,7 @@ def myt_sub_round():
         log(f"Channel ID tidak ditemukan untuk {handle}", "wr")
 
     png = make_yt_screenshot(title, handle)
-    time.sleep(min_wait)
+    wait_spin("Waiting YT-Sub...", min_wait)
 
     boundary = f"----WebKitFormBoundary{random.randint(100000, 999999)}"
     parts = []
@@ -404,7 +417,8 @@ def aviso_round():
             ok, err = yt_innertube("subscription/subscribe", {"channelIds": [cid]})
             log(f"Aviso Sub {'berhasil' if ok else 'gagal'}: {cid if ok else err}", "ok" if ok else "wr")
 
-    time.sleep(dur)
+    log(f"Aviso {tp} #{task['id']} ({dur}s)...", "i")
+    wait_spin(f"Aviso {tp}...", dur)
     for _ in range(5):
         _, _, traw = http_req(f"{AV_BASE}/youtube/tasks/timer-status", json_body={"attemptId": att}, use_jar=False, headers=hd)
         try:
@@ -449,7 +463,7 @@ def main():
 
         wake = min(next_myt, next_aviso)
         sleep_s = max(1.0, wake - time.time())
-        time.sleep(min(sleep_s, 5.0))
+        wait_spin("Waiting...", min(sleep_s, 5.0))
 
 
 if __name__ == "__main__":
