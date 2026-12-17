@@ -39,7 +39,7 @@ CONFIG = {
             "items": [
                 {"label": "tap.coin.de", "file": "tap.py"},
                 {"label": "Minitasky", "file": "minitasky.py"},
-                {"label": "WatchEarn", "file": "WatchEarn.php"},
+                {"label": "WatchEarn", "file": "WatchEarn.py"},
                 {"label": "ClaimTRX", "file": "ClaimTRX.py"},
             ],
         },
