@@ -90,36 +90,45 @@ def http_req(url, data=None, headers=None, json_body=None, use_jar=True, timeout
         return 0, url, str(e)
 
 
-def solve_turnstile(sitekey, page_url):
-    log("Solving Turnstile...", "i")
-    q = urllib.parse.urlencode({
-        "key": CFG["apikey"],
-        "method": "turnstile",
-        "sitekey": sitekey,
-        "pageurl": page_url,
-        "json": 1,
-    })
-    _, _, raw = http_req(f"{CFG['in_url']}?{q}", use_jar=False)
+def _parse_solver(raw):
+    raw = raw.strip()
     try:
         j = json.loads(raw)
-        if j.get("status") != 1:
-            return None
-        tid = j["request"]
+        return j.get("status") == 1, str(j.get("request", ""))
     except Exception:
+        pass
+    if raw.upper().startswith("OK|") and len(raw) > 3:
+        return True, raw[3:].strip()
+    return False, raw
+
+
+def solve_turnstile(sitekey, action):
+    log("Solving Turnstile...", "i")
+    _, _, raw = http_req(
+        CFG["in_url"],
+        json_body={
+            "apikey": CFG["apikey"],
+            "methods": "turnstile",
+            "domain": HOST,
+            "sitekey": sitekey,
+            "action": action,
+            "json": 1,
+        },
+        use_jar=False,
+    )
+    ok, tid = _parse_solver(raw)
+    if not ok or not tid:
         return None
 
     for _ in range(36):
         time.sleep(5)
-        rq = urllib.parse.urlencode({"key": CFG["apikey"], "action": "get", "id": tid, "json": 1})
+        rq = urllib.parse.urlencode({"apikey": CFG["apikey"], "action": "get", "id": tid, "json": 1})
         _, _, rraw = http_req(f"{CFG['res_url']}?{rq}", use_jar=False)
-        try:
-            rj = json.loads(rraw)
-            if rj.get("status") == 1:
-                return rj.get("request")
-            if rj.get("request") not in ("CAPCHA_NOT_READY",):
-                return None
-        except Exception:
-            pass
+        rok, val = _parse_solver(rraw)
+        if rok and val:
+            return val
+        if "CAPCHA_NOT_READY" not in val:
+            return None
     return None
 
 
@@ -129,25 +138,43 @@ def ensure_login():
         return True
 
     log("Login WatchEarn...", "i")
-    _, _, shtml = http_req(f"{HOST}/signin/")
+    _, _, shtml = http_req(f"{HOST}/signin")
     m_tok = re.search(r'name="_token"\s+value="([^"]+)"', shtml)
-    m_key = re.search(r'data-sitekey="([^"]+)"', shtml)
-    if not m_tok:
-        log("CSRF token tidak ditemukan", "er")
+    m_key = re.search(r'data-auth-turnstile="([^"]+)"\s+data-scope="([^"]+)"', shtml)
+    if not m_tok or not m_key:
+        log("Token/sitekey login tidak ketemu", "er")
         return False
 
-    payload = {"_token": m_tok.group(1), "email": CFG["email"], "password": CFG["password"]}
-    if m_key:
-        cf_tok = solve_turnstile(m_key.group(1), f"{HOST}/signin/")
-        if not cf_tok:
-            log("Turnstile gagal", "wr")
-            return False
-        payload["cf-turnstile-response"] = cf_tok
+    tok, sitekey, scope = m_tok.group(1), m_key.group(1), m_key.group(2)
+    cf_tok = solve_turnstile(sitekey, scope)
+    if not cf_tok:
+        log("Captcha login gagal", "wr")
+        return False
 
-    code, final_url, resp = http_req(f"{HOST}/signin", data=payload, headers={"Referer": f"{HOST}/signin/"})
-    if "/signin" not in final_url and ("data-balance" in resp or code in (200, 302)):
-        log("Login berhasil", "ok")
-        return True
+    cb_code, _, cb_resp = http_req(
+        f"{HOST}/captcha/check",
+        data={"scope": scope, "token": cf_tok},
+        headers={"X-CSRF-TOKEN": tok, "X-Requested-With": "XMLHttpRequest", "Referer": f"{HOST}/signin"},
+    )
+    try:
+        if cb_code != 200 or not json.loads(cb_resp).get("ok"):
+            log("Captcha ditolak", "wr")
+            return False
+    except Exception:
+        log("Captcha gagal", "wr")
+        return False
+
+    code, _, resp = http_req(
+        f"{HOST}/account/signin",
+        data={"_token": tok, "email": CFG["email"], "password": CFG["password"]},
+        headers={"Referer": f"{HOST}/signin", "X-Requested-With": "XMLHttpRequest", "Accept": "application/json"},
+    )
+    try:
+        if code == 200 and "redirect" in json.loads(resp):
+            log("Login berhasil", "ok")
+            return True
+    except Exception:
+        pass
     log("Login gagal", "er")
     return False
 
