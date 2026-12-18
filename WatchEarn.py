@@ -257,13 +257,51 @@ def resolve_channel_id(task):
     return ""
 
 
+def _load_font(paths, size):
+    for p in paths:
+        if os.path.exists(p):
+            try:
+                return ImageFont.truetype(p, size)
+            except Exception:
+                pass
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
 def make_yt_screenshot(title, handle):
     im = Image.new("RGB", (1080, 720), (15, 15, 15))
     d = ImageDraw.Draw(im)
     d.rectangle([0, 0, 1080, 200], fill=(35, 35, 40))
     d.ellipse([48, 230, 188, 370], fill=(204, 0, 0))
-    f1 = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 36)
-    f2 = ImageFont.truetype("C:/Windows/Fonts/arial.ttf", 24)
+    has_cjk = any(ord(c) > 127 for c in f"{title}{handle}")
+    cjk_b = [
+        "C:/Windows/Fonts/malgunbd.ttf",
+        "C:/Windows/Fonts/msyhbd.ttc",
+        "/system/fonts/NotoSansCJK-Regular.ttc",
+        "/data/data/com.termux/files/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    ]
+    cjk_r = [
+        "C:/Windows/Fonts/malgun.ttf",
+        "C:/Windows/Fonts/msyh.ttc",
+        "/system/fonts/NotoSansCJK-Regular.ttc",
+        "/data/data/com.termux/files/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    ]
+    lat_b = [
+        "C:/Windows/Fonts/arialbd.ttf",
+        "/system/fonts/Roboto-Bold.ttf",
+        "/data/data/com.termux/files/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ]
+    lat_r = [
+        "C:/Windows/Fonts/arial.ttf",
+        "/system/fonts/Roboto-Regular.ttf",
+        "/data/data/com.termux/files/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    f1 = _load_font((cjk_b + lat_b) if has_cjk else lat_b, 36)
+    f2 = _load_font((cjk_r + lat_r) if has_cjk else lat_r, 24)
     d.text((220, 245), str(title)[:40], fill=(255, 255, 255), font=f1)
     d.text((220, 295), f"{str(handle)[:40]}  •  12.5K subscribers  •  145 videos", fill=(170, 170, 170), font=f2)
     d.rounded_rectangle([220, 345, 430, 400], radius=24, fill=(39, 39, 39))
