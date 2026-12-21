@@ -663,8 +663,8 @@ def get_yt_sub_ids():
     }
     try:
         html = session.get(f"{HOST}/watch-earn", headers=headers, timeout=30).text
-        m_app = re.search(r'app-id="([^"]+)"', html)
-        m_usr = re.search(r'user-id="([^"]+)"', html)
+        m_app = re.search(r'(?:app-id=|app_id=)([A-Za-z0-9_]+)', html.replace('"', '').replace("'", ""))
+        m_usr = re.search(r'(?:user-id=|user_id=)(\d+)', html.replace('"', '').replace("'", ""))
         if m_app and m_usr:
             return m_app.group(1).strip(), m_usr.group(1).strip()
     except:
@@ -675,18 +675,28 @@ def run_yt_sub_once(app_id, user_id):
     headers = {
         "accept": "*/*",
         "accept-language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
-        "origin": "https://claimtrx.com",
-        "referer": "https://claimtrx.com/",
+        "origin": "https://makeyoutask.com",
+        "referer": "https://makeyoutask.com/",
         "sec-ch-ua": '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
         "sec-ch-ua-mobile": "?0",
         "sec-ch-ua-platform": '"Windows"',
         "sec-fetch-dest": "empty",
         "sec-fetch-mode": "cors",
-        "sec-fetch-site": "cross-site",
+        "sec-fetch-site": "same-origin",
         "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
     }
 
-    task_url = f"https://makeyoutask.com/wall/task_api?app_id={app_id}&user_id={user_id}"
+    wall_url = f"https://makeyoutask.com/wall?app_id={app_id}&user_id={user_id}&type=subs"
+    wt_param = ""
+    try:
+        wall_html = requests.get(wall_url, headers={"user-agent": headers["user-agent"], "referer": "https://claimtrx.com/"}, timeout=30).text
+        m_wt = re.search(r"widget-token['\"],\s*[\"']([^\"']+)[\"']", wall_html)
+        if m_wt:
+            wt_param = f"&wt={m_wt.group(1)}"
+    except Exception:
+        pass
+
+    task_url = f"https://makeyoutask.com/wall/task_api?app_id={app_id}&user_id={user_id}{wt_param}"
     try:
         r = requests.get(task_url, headers=headers, timeout=30)
         data = r.json()
