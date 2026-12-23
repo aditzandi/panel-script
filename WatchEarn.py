@@ -312,8 +312,18 @@ def make_yt_screenshot(title, handle):
 
 
 def myt_sub_round():
-    hd = {"Accept": "*/*", "Origin": HOST, "Referer": f"{HOST}/", "User-Agent": WIN_UA}
-    q = urllib.parse.urlencode({"app_id": MYT_APP_ID, "user_id": MYT_USER_ID})
+    hd = {"Accept": "*/*", "Origin": "https://makeyoutask.com", "Referer": f"https://makeyoutask.com/wall?app_id={MYT_APP_ID}&user_id={MYT_USER_ID}", "User-Agent": WIN_UA}
+    _, _, wall_html = http_req(
+        f"https://makeyoutask.com/wall?app_id={MYT_APP_ID}&user_id={MYT_USER_ID}",
+        use_jar=False,
+        headers={"User-Agent": WIN_UA, "Referer": f"{HOST}/"},
+    )
+    m_wt = re.search(r"widget-token['\"],\s*['\"]([^'\"]+)['\"]", wall_html)
+    wt = m_wt.group(1) if m_wt else ""
+    params = {"app_id": MYT_APP_ID, "user_id": MYT_USER_ID}
+    if wt:
+        params["wt"] = wt
+    q = urllib.parse.urlencode(params)
     _, _, raw = http_req(f"https://makeyoutask.com/wall/task_api?{q}", use_jar=False, headers=hd)
     try:
         data = json.loads(raw)
