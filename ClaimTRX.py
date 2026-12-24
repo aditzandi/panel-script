@@ -379,6 +379,7 @@ def claim_faucet_once(apikey):
             except Exception as e:
                 print(f"{MERAH}[FAUCET] Gagal submit: {e}{RESET}")
                 return {"status": "error"}
+        return {"status": "error"}
     else:
         wait_time = 60
         m_wait = re.search(r'var wait = (\d+)', faucet, re.I)
